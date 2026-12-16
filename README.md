@@ -103,9 +103,11 @@
 
 ### 6. 设置与数据位置
 
-<img src="docs/assets/readme-03-settings.webp" alt="NanaShot 设置页：截图 / 处理 / 保存 / 系统 四个标签页" width="720">
+| 截图 | 处理（SDR 参考预览） | 保存 |
+|---|---|---|
+| <img src="docs/assets/readme-03-settings.webp" alt="设置·截图页：全局热键 Shift+F1、连拍热键 Shift+F2、指针与截图完成后行为" width="330"> | <img src="docs/assets/readme-06-settings-process.webp" alt="设置·处理页：色调映射自定义、SDR 参考预览与 HDR 样本" width="330"> | <img src="docs/assets/readme-07-settings-save.webp" alt="设置·保存页：PNG 色深、HDR 内容输出与 TIFF 位深" width="330"> |
 
-*设置页，截图 / 处理 / 保存 / 系统 四页。完整字段见 [`02-功能规格`](docs/1-产品与设计/02-功能规格.md)。*
+*设置页代表界面：截图 / 处理（含 SDR 参考预览）/ 保存；另有系统页（强制退出与日志）。完整字段见 [`02-功能规格`](docs/1-产品与设计/02-功能规格.md)。*
 
 - **设置**：`%APPDATA%\com.nanashot.screenshot\settings.json`
 - **日志（release）**：`%APPDATA%\com.nanashot.screenshot\logs\`（开发时在项目根 `logs/`）
