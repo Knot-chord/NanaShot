@@ -13,7 +13,7 @@
 **Windows 11 上的 HDR 截图工具，卖点是 HDR 全链路正确**：以 scRGB 线性 FP16 捕获（WGC → DXGI → GDI 三级降级），在 **WinRT `Windows.UI.Composition` + D3D11 原生层**上以真实亮度呈现（WebView2 只做 UI），导出 PNG（SDR）/ JXR（原始 FP16）/ TIFF（浮点 scRGB）。保存格式跟随映射档（已定稿）。
 
 - **技术栈**：Tauri 2 + Rust（Win32 / D3D11 / Direct2D / DirectWrite / WinRT Composition）+ Vue 3 + TypeScript。
-- **版本**：`0.1.0`（内部迭代 `12.7.0` 收口；`package.json` / `Cargo.toml` / `tauri.conf.json` 三处一致）。**首个公开发布版，本地已构建与验证，待发布（未推送到 GitHub / 未打 tag）**。
+- **版本**：`0.1.0`（内部迭代 `12.7.0` 收口；`package.json` / `Cargo.toml` / `tauri.conf.json` 三处一致）。**首个公开发布版，已发布 GitHub Release `v0.1.0`（仓库 `Knot-chord/NanaShot`，2026-12-16）**。
 - **商业形态**：个人兴趣项目；发布物为单 exe NSIS 安装包 + 便携 zip（主程序 + `hkswallow.exe`）；未接入代码签名。
 - **规模（2026-12-16，HEAD `a32ed65`，`Measure-Object -Line` 口径）**：Rust 56 文件 / 50,240 行（含 `bin/hkswallow.rs` 252 行）；前端 46 个 ts/vue 文件 / 18,786 行。命令 **74 个**（定义 = 注册，集合一致）。
 - **状态**：保存格式、WinRT 呈现、hover/性能与预览交互等主线已实机验收（2026-12-16；窗口确认亮区保持、变换型边框、半透明标注光晕与预览平移/缩放等专项已确认通过）。自由形极端复杂度虚线抽搐仅记录、不适配；唤醒固定开销只记录。

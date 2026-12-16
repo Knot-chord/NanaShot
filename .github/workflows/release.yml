@@ -46,7 +46,7 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable   # 与根 rust-toolchain.toml / ci.yml 同通道
+      - uses: dtolnay/rust-toolchain@1.96.0   # 与根 rust-toolchain.toml / ci.yml 同版本固定
 
       - uses: Swatinem/rust-cache@v2
         with:

@@ -91,7 +91,7 @@
 
 ## 工程
 
-9. **发布/CI、安装包与未签名**：0.1.0 **本地已构建并验证，待发布（未 push / 未打 tag）**；根 `.github/workflows/ci.yml` 覆盖 vue-tsc + vite build +
+9. **发布/CI、安装包与未签名**：0.1.0 **已发布 GitHub Release `v0.1.0`（仓库 `Knot-chord/NanaShot`，2026-12-16）**；根 `.github/workflows/ci.yml` 覆盖 vue-tsc + vite build +
    clippy + cargo test（GPU smoke 25 条不进 CI，需真 GPU/会话）；`release.yml` 在 `v*`
    标签/手动触发时构建 NSIS 安装包与便携 zip 并创建 draft Release。本地发布由
    `hdr-screenshot-standalone/scripts/release-build.ps1` 输出到 `发布产物\`：

@@ -8,7 +8,7 @@
 ![Version](https://img.shields.io/badge/version-0.1.0-blue?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)
 
-> **0.1.0** · 首个公开发布版 · 本地已构建并验证，待发布（未 push / 未打 tag） · 安装包**未代码签名** · 完整边界见 [`limitations.md`](limitations.md)
+> **0.1.0** · 首个公开发布版 · 已发布 GitHub Release `v0.1.0`（仓库 `Knot-chord/NanaShot`，2026-12-16） · 安装包**未代码签名** · 完整边界见 [`limitations.md`](limitations.md)
 
 ## ① 痛点：截图时的六件别扭事
 

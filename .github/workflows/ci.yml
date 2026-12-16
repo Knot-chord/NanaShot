@@ -9,8 +9,8 @@ name: ci
 # 所以前端命令必须带 --filter、Cargo 命令必须带 --manifest-path。
 # 门禁项与 hdr-screenshot-standalone/.github/workflows/ci.yml 一致，只是适配到仓库根。
 #
-# 工具链通道以根 rust-toolchain.toml 为准（当前 stable）：
-# `-D warnings` 在 CI 上以 stable 为准；本机发布用 rustc 1.96.0 已验证通过。
+# 工具链版本以根 rust-toolchain.toml 为准（固定 1.96.0）：
+# `-D warnings` 在 CI 与本地发布均用 1.96.0，避免 stable 漂移触发新 clippy 规则。
 # 这是公开仓库的「兜底报警」，不是商用 CI：不跑矩阵、不做覆盖率、不加机器人。
 #
 # 注意：
@@ -41,7 +41,7 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable   # 与 rust-toolchain.toml 同一个通道，避免工具链漂移
+      - uses: dtolnay/rust-toolchain@1.96.0   # 与根 rust-toolchain.toml 同版本固定，避免工具链漂移
         with:
           components: clippy
 
