@@ -4,6 +4,24 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.3 — 修正最终域判定仍按 PNG 映射底图（2026-12-17）
+
+> **状态**：本地构建并验证；GitHub Release `v0.1.3`（安装包未代码签名）。0.1.1/0.1.2 的修复全部包含。
+
+### 修复
+
+- **0.1.2 仍会出现“亮场景只 PNG、暗场景有 HDR 容器”**：0.1.2 把 **F 的格式门控**改成取生效映射，但 `final_domain()` 计算最终域时仍用 `plan.screen_overrides()`（PNG 导出链按 M=全映射的映射底图）。HDR 预览下 M 仍默认全映射 → 亮场景被压进 SDR 后判定为 SDR 域 → F 只能出 PNG；暗场景因映射后仍有负分量/超色域偶然判回 HDR → 三格式。表现就是“针对某些画面”。
+- 修复：`SavePlan` 新增 `effective_screen_overrides()`——**F 的域判定底图只取生效映射**（HDR 预览 / SDR 内容按 raw 不映射）；PNG 导出链仍用原 `screen_overrides()` 按 M 做正常 SDR 色调映射（两份映射职责分离，不再互相污染）。
+- `final_domain()` 改用 `plan.effective_screen_overrides()`；新增单测 `final_domain_overrides_use_effective_mapping_not_png_mapping`；守卫 #51 扩展检查。
+
+### 验证
+
+- 单测：HDR 预览 + M=All 时 PNG 导出仍映射（`screen_overrides` mapped=true），但 F 的域判定底图不映射（`effective_screen_overrides` mapped=false）。
+- `verify-all.ps1`（应用 0.1.3）全过：vue-tsc / screen-ui 15 / check-motion 8 / check-known-defects **61** / clippy `-D warnings` / cargo test **291 passed / 25 ignored** / GPU smoke 25 / build。
+- 运行验证：0.1.3 本机启动，SDR 画面（SDR 域）保存仍只 PNG（`F：映射档=None × 最终域=Sdr → 仅 PNG`，正确分支）；HDR 分支由 display 矩阵 + `save_plan_mapping_tier_uses_effective_mapping` + `final_domain_overrides_use_effective_mapping_not_png_mapping` 单测覆盖。silent 安装 → 启动/单实例 → 生成安装目录 `logs/` → 卸载后安装目录（含日志）删除，通过。
+
+---
+
 ## 0.1.2 — 修正 HDR 预览保存格式门控（2026-12-17）
 
 > **状态**：本地构建并验证；GitHub Release `v0.1.2`（安装包未代码签名）。0.1.1 的修复全部包含。

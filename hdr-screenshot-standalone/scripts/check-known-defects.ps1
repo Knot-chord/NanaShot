@@ -664,6 +664,8 @@ Assert-True "保存格式 F 只取生效映射档（HDR 预览/SDR 内容不映�
    $dispRaw.Contains('let png_mapped = content_hdr && out.iter().any(|s| s.mapping != MapMode::None);') -and
    $dispRaw.Contains('if s.mapping_effective {') -and
    $saveRaw.Contains('if s.mapping_effective {') -and
+   $saveRaw.Contains('fn effective_screen_overrides(&self)') -and
+   $saveRaw.Contains('let overrides = plan.effective_screen_overrides();') -and
    $saveRaw.Contains('#[serde(default = "default_mapping_effective")]') -and
    $flowRaw.Contains('mappingEffective: s.mappingEffective') -and
    -not ($dispRaw -match 'mapping_tier_of\(out\.iter\(\)\.map\(\|s\| s\.mapping\)\)'))

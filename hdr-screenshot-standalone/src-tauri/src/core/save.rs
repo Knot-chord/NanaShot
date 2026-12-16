@@ -167,6 +167,29 @@ impl SavePlan {
             .collect()
     }
 
+    /// 域判定用的逐屏映射：只取**生效的映射档**（HDR 预览 / SDR 内容不映射 → None）。
+    /// 与 [`Self::screen_overrides`]（PNG 导出链按 M 档做色调映射）分开：从 HDR 预览
+    /// 保存时 PNG 仍应正常映射，但 F 的最终域必须按未映射的 raw 基图判定，否则亮部
+    /// 已被压进 SDR 会把 HDR 内容误判为 SDR（只出 PNG）。
+    fn effective_screen_overrides(&self) -> Vec<ScreenOverride> {
+        self.screens
+            .iter()
+            .map(|s| {
+                let m = if s.mapping_effective {
+                    s.mapping
+                } else {
+                    MapMode::None
+                };
+                ScreenOverride {
+                    mon_x: s.mon_x,
+                    mon_y: s.mon_y,
+                    mapped: Some(m != MapMode::None),
+                    partial: m == MapMode::Partial,
+                }
+            })
+            .collect()
+    }
+
     /// 保存侧结论留痕（四层日志的 plan 层：存组/映射/逐屏结论都可归因）。
     fn log(&self, stage: &str) {
         crate::nlog!(
@@ -831,8 +854,11 @@ pub fn final_domain(
     // 窗口模式不支持部分映射（前端 B2 禁用；后端防御性忽略 mask）。
     let mask = if window { None } else { mask };
     let (w, h) = (raw.width as i32, raw.height as i32);
-    let (kind, _path, overrides) =
+    let (kind, _path, _mapped_overrides) =
         mapping_kind_and_overrides(raw, x, y, w, h, exes, settings, plan, mask.is_some());
+    // F 的域判定只看**生效映射**：HDR 预览下 M=All 不参与（raw 底图，亮部超 SDR 白 →
+    // Hdr → 出 HDR 容器）；PNG 导出仍按原 screen_overrides 做色调映射。
+    let overrides = plan.effective_screen_overrides();
     let overrides_opt = if overrides.is_empty() {
         None
     } else {
@@ -2449,6 +2475,31 @@ mod tests {
         )
         .expect("旧调用反序列化失败");
         assert!(old.screens[0].mapping_effective);
+    }
+
+    /// 域判定底图也须用**生效映射**：HDR 预览（mapping_effective=false）即使 PNG 导出
+    /// 仍按 M=All 做色调映射，F 的最终域判定必须走 raw（不映射），否则亮部 HDR 会被
+    /// 压成 SDR → 只有 PNG（0.1.2 之后用户反馈的“只针对亮场面”根因）。
+    #[test]
+    fn final_domain_overrides_use_effective_mapping_not_png_mapping() {
+        let screen = SaveScreenPlan {
+            mon_x: 0,
+            mon_y: 0,
+            target: Target::Raw,
+            mapping: MapMode::All,
+            mapping_effective: false,
+        };
+        let plan = SavePlan {
+            formats: SaveFormats::default(),
+            png_mapped: Some(true),
+            screens: vec![screen],
+        };
+        // PNG 导出链仍按 M=All 映射（正常 SDR 输出）。
+        assert_eq!(plan.screen_overrides()[0].mapped, Some(true));
+        // F 的域判定用生效映射（未生效 → 不映射）。
+        let effective = plan.effective_screen_overrides();
+        assert_eq!(effective[0].mapped, Some(false));
+        assert!(!effective[0].partial);
     }
 
     /// R4：像素链 base kind 只由 plan.png_mapped 决定（保存层不再跑内容识别）；
