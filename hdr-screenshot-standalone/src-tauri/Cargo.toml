@@ -1,0 +1,155 @@
+[package]
+name = "nanashot"
+version = "0.1.0"
+edition = "2021"
+description = "NanaShot 独立发行版：Windows HDR 格式截图工具（双轨纯净原则，无集成代码）"
+# 多 bin 消歧（POC 实证：加 example/bin 后 tauri dev 的 cargo run 无法自动选 bin，须显式指定主 bin）
+default-run = "NanaShot"
+# 主 bin 显式改名 NanaShot：关闭 bin 自动发现，避免 src/main.rs 再被隐式发现成
+# 以 Cargo 包名命名的第二个 bin（包名/库名已统一为 NanaShot 内部命名 nanashot / nanashot_lib）。
+autobins = false
+
+[features]
+# 发布构建必须启用（2026-10-21 实测实锤；2026-12-16 复核）：tauri 2.11+ 的 dev 判定 =
+# 未启用 custom-protocol feature——未启用时窗口初始 URL 用 devUrl（1420，编译期注入），
+# release exe 会导航到 dev 服务器致页面永久加载失败（指纹证据：build output
+# cargo:dev=true）。⚠ tauri CLI 2.13.0 的 `tauri build` **不会**自动启用本 feature
+# （实测：不传时它用 default 重编并覆盖 release 产物，安装包内 exe 回到 devUrl）。
+# 走 tauri build 也必须显式 `--features custom-protocol`（release-build.ps1 /
+# release.yml 已传入并在打包后校验指纹）；直接 cargo build --release 同样须显式
+# --features custom-protocol。tauri dev 不加（devUrl + vite 热更新是开发刚需）。
+default = []
+custom-protocol = ["tauri/custom-protocol"]
+
+# E3 吞键子进程（生产组件，非探针）：录制期由主进程拉起，专职在本软件为前台时
+# 吞掉可录主键按下事件以打断已注册热键启动（主进程内 WH_KEYBOARD_LL 回调恒 0，
+# 干净子进程可正常收回调并吞键，见 bin 头注释）。**不设 feature 门**：必须随主
+# 程序一起构建，运行时主进程从 current_exe 同级目录定位 hkswallow.exe。
+[[bin]]
+name = "NanaShot"
+path = "src/main.rs"
+
+[[bin]]
+name = "hkswallow"
+path = "src/bin/hkswallow.rs"
+
+[lib]
+name = "nanashot_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+webview2-com = "0.39"
+# 毛玻璃为自渲染快照方案（core/snapshot.rs：唤起前抓屏 + 前端 CSS 模糊），
+# 不依赖系统材质：blurbehind 在 22H2+ 视觉降级，Acrylic 失焦变实色（调研结论见正式开发记录）。
+serde = { version = "1", features = ["derive"] }
+# 设置持久化（%APPDATA%\com.nanashot.screenshot\settings.json，阶段 E 设置重写）
+serde_json = "1"
+# 捕获帧统一线性 scRGB FP16（§B1 接口契约）
+half = "2"
+# PNG 成品图编码（Sub 滤波 + Fast 压缩 fdeflate）：实测选型（release，4K 全屏）
+# WIC 580ms/49.8MB vs png crate 104ms/33.2MB——快 5.6x 且体积小 33%（Chromium
+# 已采用 image-png 作默认 PNG 实现；实测数据见编码层注释）
+png = "0.18"
+# TIFF HDR 存档编码（批10，2026-10-07）：scRGB IEEEFP f32/f16 浮点线性存档
+# （跨平台交换/编辑，不嵌 ICC——浮点 TIFF 默认 scRGB 为行业共识）。image-rs 系纯 Rust；
+# default-features 关掉 jpeg/fax/zstd，只留 deflate（flate2→miniz_oxide 纯 Rust）
+# ——零 C 依赖树（唯一新增依赖，用户已确认）。f16 经开放 trait 自定义 colortype。
+tiff = { version = "0.11", default-features = false, features = ["deflate"] }
+
+# WGC 授权异步回调（POC 实证依赖版本，勿随手升级）
+windows-future = "0.3"
+# log 库日志器（r15）：wry 建窗失败只走 log::error!（无日志器时静默吞掉）——
+# 注册后 wry/tauri 内部错误全部进入本项目日志文件，可归因性兜底
+log = "0.4"
+
+# 2.2 D2D1 标注几何点类型（windows_numerics::Vector2 = D2D1_POINT_2F 统一）：
+# windows crate 0.62.2 的传递依赖（已在 Cargo.lock 树内），显式直依仅为可命名，
+# 零新增编译单元（同版本 0.3.1 复用）
+windows-numerics = "0.3.1"
+# D34 P-3：自由形 CompositionPath 的 IGeometrySource2D/IGeometrySource2DInterop
+# COM 包装（#[implement] 生成代码引用 windows_core；windows-collections 已在
+# lock 树内，本步不含其直接引用）
+windows-core = "0.62"
+
+[dependencies.windows]
+version = "0.62"
+features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Foundation_Numerics",
+    "Graphics_Capture",
+    "Graphics",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Security_Authorization_AppCapabilityAccess",
+    "System",
+    "UI",
+    "UI_Composition",
+    "UI_Composition_Desktop",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Devices_Display",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_Performance",
+    "Win32_System_Threading",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_System_WinRT_Graphics_Direct2D",
+    "Win32_UI_Shell",
+    "Win32_UI_ColorSystem",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+# dev 编译优化防线（POC 实证）：CPU 热路径 debug 构建慢 3-5x，opt-level=2
+# 兜底；debug 符号保留（产品开发期标注归因需要）
+[profile.dev]
+opt-level = 2
+
+# PNG 编码性能对比实验（WIC vs png crate/fdeflate）：见 encode.rs 的
+# png_bench_wic_vs_png（#[ignore] 手动跑）——仅开发期用，不引入产品依赖
+# 已退役：实验结论已定（png crate 快 5.6x），依赖已转正，实验数据见技术经验手册
+[profile.dev.package.png]
+# fdeflate 在未优化构建下比 WIC 慢 6x（实测 3.56s vs 0.58s）：png/fdeflate 是
+# 成品图编码热点，dev 也必须开 O3（实测生效：3.56s → ~940ms；剩余差距为
+# codegen-units=256 等 dev 固有劣化，release 104ms 才是产品路径）
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+# 编译配置沿用技术经验手册 §6：dev incremental 必保，release LTO/strip
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

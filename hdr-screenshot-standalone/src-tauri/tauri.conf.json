@@ -1,0 +1,68 @@
+{
+  "productName": "NanaShot",
+  "version": "0.1.0",
+  "identifier": "com.nanashot.screenshot",
+  "build": {
+    "beforeDevCommand": "node scripts/dev-vite.mjs",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "vue-tsc --noEmit && node node_modules/vite/bin/vite.js build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "overlay",
+        "title": "NanaShot Overlay",
+        "url": "index.html",
+        "visible": false,
+        "focus": false,
+        "transparent": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "resizable": false,
+        "skipTaskbar": true,
+        "shadow": false,
+        "zoomHotkeysEnabled": true,
+        "additionalBrowserArgs": "--enable-experimental-web-platform-features --disable-crash-reporter --no-first-run --no-default-browser-check --no-proxy-server --disable-background-networking --disable-component-update --disable-quic --metrics-recording-only --disable-sync --disable-features=msSmartScreenProtection,msEnhancedTrackingPreventionEnabled,TranslateUI,PasswordLeakDetection,msSingleSignOnOSForPrimaryAccountIsShared --force-color-profile=srgb"
+      },
+      {
+        "label": "settings",
+        "title": "NanaShot 设置",
+        "create": false,
+        "backgroundThrottling": "disabled",
+        "visible": false,
+        "focus": false,
+        "transparent": true,
+        "shadow": false,
+        "decorations": false,
+        "alwaysOnTop": false,
+        "resizable": true,
+        "skipTaskbar": true,
+        "width": 680,
+        "height": 560,
+        "minWidth": 560,
+        "minHeight": 460,
+        "additionalBrowserArgs": "--enable-experimental-web-platform-features --disable-crash-reporter --no-first-run --no-default-browser-check --no-proxy-server --disable-background-networking --disable-component-update --disable-quic --metrics-recording-only --disable-sync --disable-features=msSmartScreenProtection,msEnhancedTrackingPreventionEnabled,TranslateUI,PasswordLeakDetection,msSingleSignOnOSForPrimaryAccountIsShared --force-color-profile=srgb"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "publisher": "NanaShot",
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "resources": [
+      "../src/asset/fontes/HarmonyOS Sans/LICENSE-update.txt"
+    ],
+    "externalBin": ["binaries/hkswallow"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"]
+      }
+    }
+  }
+}

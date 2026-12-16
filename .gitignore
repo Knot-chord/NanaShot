@@ -1,0 +1,24 @@
+# 依赖与构建产物（全仓统一，子目录不再重复维护）
+node_modules/
+dist/
+target/
+.tauri/
+**/gen/schemas/
+*.tsbuildinfo
+
+# Tauri sidecar（发布构建时由 target/release/hkswallow.exe 复制；生成物不进仓库/源码包）
+hdr-screenshot-standalone/src-tauri/binaries/
+
+# 编辑器与系统杂项
+*.log
+.DS_Store
+Thumbs.db
+
+# 本地临时产物
+临时/
+
+# 运维脚本运行产物（状态锚点/日志/诊断）
+logs/
+
+# 旧本地发布输出（已废弃；现由 release-build.ps1 输出到 <工作区>/发布产物）
+dist-release/

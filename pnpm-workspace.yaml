@@ -1,0 +1,9 @@
+# 2026-09-01 双轨纯净：standalone 不再依赖 shared/ui（类型已本地化至 src/types/），
+# workspace 只含 standalone；shared/ui 退役目录已于 2026-09-06 全面体检中删除
+# （零引用零 workspace 成员；git 历史完整保留，工具箱若需要可随时恢复）
+packages:
+  - hdr-screenshot-standalone
+
+# pnpm 11：显式放行需要 postinstall 的依赖（沿用 tauri-poc 验证过的配置）
+allowBuilds:
+  esbuild: true

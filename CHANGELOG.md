@@ -1,0 +1,260 @@
+# 更新日志
+
+> **版本说明**：内部迭代 **12.7.0** 在本轮收口为 **NanaShot 首个公开发布版本 0.1.0**（2026-12-16）。本节按 0.1.0 记录；其后的 12.7.0 / 12.6.0 条目保留当时的内部版本号、旧产品名与旧内部标识，仅作历史。
+> 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
+> **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
+
+## 0.1.0 — 首个公开发布版本（2026-12-16）
+
+> **状态**：本地已构建并验证，待发布（未 push / 未打 tag）；安装包未代码签名。0.1.0 安装包/便携/安装后 exe 的 silent 安装/卸载/启动/单实例/CDP prod（`http://tauri.localhost`）/图标提取均已验证（2026-12-16）。
+
+### 发布收口（内部迭代 12.7.0 → 0.1.0，2026-12-16）
+
+- **发布形态改为「单 exe NSIS 安装包 + 便携 zip」**：`tauri.conf.json` 启用 `bundle.active=true` /
+  `targets=["nsis"]` / `externalBin=["binaries/hkswallow"]`，NSIS 为 currentUser + 简中/英文；
+  安装到 `%LOCALAPPDATA%\NanaShot`（`NanaShot.exe` + `hkswallow.exe` + `uninstall.exe`；0.1.0 已实测 silent 安装/卸载/启动/单实例）。
+  `release-build.ps1` / 根 `release.yml` 改为：构建两 bin → 复制 sidecar → `pnpm exec tauri build --bundles nsis --features custom-protocol`
+  → 输出 `发布产物\NanaShot-Setup-<版本>-x64.exe`（顶层）与
+  `发布产物\编译产物\`（平铺、每次覆盖；含 portable zip，版本号在文件名里）。旧 `发布产物\发布包\` 与 `dist-release/` 废弃；
+  `src-tauri/binaries/` 为生成物，加入 `.gitignore`，不进仓库/源码包。
+- **修复发布 exe 漏 `custom-protocol` 回退 devUrl**（提交 `44d5a27`）：Tauri CLI 2.13.0 的 `tauri build` 不会自动启用本仓库的自定义 feature；`release-build.ps1` 与根 `release.yml` 的 `tauri build` 现显式传 `--features custom-protocol`，并在打包后断言 `bin-NanaShot` 指纹含该 feature；0.1.0 发布产物已据此重建（prod URL=`http://tauri.localhost`）。
+- **品牌改名 NanaShot，版本 0.1.0**：产品名 / 主 exe / 安装包 / 便携 zip / 安装目录已更名为
+  `NanaShot`、`NanaShot.exe`、`NanaShot-Setup-0.1.0-x64.exe`、`NanaShot-0.1.0-windows-x64-portable.zip`、
+  `%LOCALAPPDATA%\NanaShot`；设计风格名仍为 **Nahida 设计风格**。三处版本号、发布脚本/CI、`index.html` 与用户可见字符串已同步；内部命名随后统一为 NanaShot：Cargo 包/库 `nanashot` / `nanashot_lib`、npm 包 `@nanashot/hdr-screenshot-standalone`（根 workspace `nanashot-code`）、`identifier` `com.nanashot.screenshot`、单实例互斥体 `Global\NanaShot.SingleInstance`、`bundle.publisher` `NanaShot`、版权行 `NanaShot contributors`。
+- **旧名清理后的数据迁移**：设置改读 `%APPDATA%\com.nanashot.screenshot\settings.json`，日志改写同目录 `logs\`，WebView2 数据目录改为 `%LOCALAPPDATA%\com.nanashot.screenshot\`；本机已把旧设置复制迁移并保留旧目录（WebView2 缓存/标注样式不迁移，旧目录可手动清理）。0.1.0 产物已据此重建并验证。
+- 根 `.github/workflows/` 新增 `ci.yml`（vue-tsc + vite build + clippy + cargo test；GPU smoke 不进 CI）与
+  `release.yml`（`v*` 标签/手动；构建 NSIS 安装包 + 便携 zip；draft Release）；应用目录内嵌旧 workflows 已删除。
+- 根 `LICENSE` = MIT；内置 HarmonyOS Sans 字体仍按其 `LICENSE-update.txt` 单独许可。
+- `release-build.ps1` 输出到 `发布产物\编译产物\`（平铺；两 exe + LICENSE + 字体许可 +
+  README/CHANGELOG/limitations + SHA256SUMS + manifest）并打 `NanaShot-<版本>-windows-x64-portable.zip`（不含 docs）。
+- 技术文档重构为 `docs/` 新树（README 地图 + 1-产品与设计 … 5-历史；旧 6 篇与已退役 12 篇归入 `5-历史/旧版/`）；
+  根 README/limitations 的文档链接与说明同步，移除“无 CI/无许可”。
+- **文档补充**：新增 [`docs/4-工程与经验/20-Tauri与WebView2.md`](docs/4-工程与经验/20-Tauri与WebView2.md)（tauri.conf.json 逐字段、dev/production 构建链、WebView2 Runtime/数据目录/进程模型/参数/安全/排障与代码对应）；根 `README.md` 重写为“最短上手 + 一条龙 + 文档分工”；`docs/README.md` 文档地图补“每篇读它解决什么”；清理旧文档 21 引用并修复 14 目录树等过时处。
+- 应用代码同步到 `refactor/logic @ c93b709`（含半透明光晕、预览交互等最新修复）；其后的 0.1.0 改名/默认热键/图标/旧名清理在 `baseline/p4` 的 `f3a4d1e`、`a32ed65` 落地。
+- **未代码签名**：从 GitHub 下载安装包或 zip 后首次运行可能触发 SmartScreen“未知发布者”；
+  README/limitations 已写明处理方式，未来可接入代码签名。
+- **本地验证（2026-12-16，清理旧名后复验）**：`verify-all.ps1` 全绿（vue-tsc 0 错、screen-ui 15/15、
+  check-motion 8 条、check-known-defects 59 条、clippy 0 警告、cargo test **288 passed / 25 ignored**、
+  GPU smoke 25 passed、debug 构建与 exe 新鲜度通过；日志 `发布产物/验证/verify-all-20261216-cleanup.log`；
+  改名前 `c93b709` 时点为 286，见下“验证”）；0.1.0 安装包 silent 安装/卸载、启动、
+  单实例与便携 zip 哈希校验通过；旧名清理后重建并复验（metadata/Publisher、旧设置迁移、CDP prod）。
+
+### 行为变更
+
+- **默认主热键改为 `Shift+F1`，应用图标底色改为界面白 `#F6FAF7`**（2026-12-16）：
+  连拍默认仍 `Shift+F2`、急停默认仍 `Ctrl+Alt+Esc`；已保存的用户设置不受影响。
+- **保存格式跟随映射档**：设置未勾任何 HDR 容器（JXR/TIFF）时恒只 PNG、不判域；
+  全映射只 PNG；全不映射在最终图（含标注）超出 SDR 域时出勾选的 HDR 容器 + PNG，否则只 PNG；
+  部分映射出勾选的 HDR 容器 + PNG。域判定底图按映射档处理（全映射 mapped / 全不映射 raw /
+  部分映射按掩膜），再合成标注后按像素判超 SDR，不再直接用 raw 帧判定。
+- 保存格式判定收归 `core::display` 单一决策源；`save.rs` 不再自读 `hdr_formats` 裁剪格式。
+- 设置页「HDR 内容输出」提示同步映射档绑定规则；README 补同一说明（`a4a9c72`）。
+
+### 窗口模式与悬停（全后端 / 圆角 / 交接）
+
+- **窗口模式 hover 全后端（`a093052`）**：hover 改为全后端——遮挡表 + 可见区域（可见且完全不透明判据）、
+  亮区 hole、原生完整窗口边框与 DirectWrite 标题；前端 `winHover`/`win-frame`/`win-title`/
+  `window_at_point` 全部删除；悬停时窗口可见部分恢复亮度，静止 0 Present。
+- **WS_POPUP 应用窗参与遮挡（`3979a2d`）**：WS_POPUP 自绘主窗口（如微信）参与遮挡，不再被误当透明。
+- **DWM 圆角与过渡（`ef0dec2`）**：hover 边框与可见区域 mask 按 DWM 圆角偏好适配（默认 8、ROUND 8、
+  ROUNDSMALL 4、DONOTROUND/最大化/贴靠/全屏 0 逻辑px）；hover Enter/Switch/Leave 增加过渡动画。
+- **hover 切换曲线与 1ms 定时器（`6c4368e`）**：hover Switch 几何改用统一 standard 曲线；渲染循环在 hover/hint 活跃期
+  用 `timeBeginPeriod(1)`，空闲采样 tick p50 15.6→8.6ms。
+- **hover 亮暗过渡与 DwmFlush 定拍（`3ef17e6`）**：hover 亮暗随框同时间线渐变（双遮罩 CSDim 权重，不逐拍重建 mask）；
+  DwmFlush 对齐合成器节拍，消除 Present 连发堆积（单次切换 49→28 拍，app CPU 3.71%→1.87%）。
+- **窗口确认亮区保持（`2096518`）**：窗口确认不再立即清 hover，亮区保持到结果层同帧接管
+  （改前 48.5ms 全暗空档→0；确认前奏未延长）。
+
+### 标注与预览交互（光晕环带 / 平移缩放 / 橡皮擦）
+
+- **半透明标注光晕环带（`0225ad4`）**：选中/悬停光晕改为只画本体之外的一圈环带（外扩光晕 − 本体），
+  不再叠涂本体；不透明本体选中不再被压暗（70%→100%），半透明标注选中/悬停保持自身
+  opacity、与未选中逐值相同（不再发灰偏暗）；环带外缘/颜色/宽度与“高亮不参与映射、按映射后本体色绘制”的语义不变，
+  保存/导出像素不变（GPU smoke 增半透明选中本体不变护栏）。
+- **橡皮擦滚轮调大小（`39341e9`）**：橡皮擦支持纯滚轮调大小——`eraserWheel.ts` 归一累计（像素模式
+  累计 100px 走一步，行/页一次一步），8~96 步进 4；画布与空白区都生效，滚轮不再同时平移；
+  Ctrl+滚轮缩放、Shift+滚轮换轴不变。
+- **中键平移与触控板缩放（`39341e9`）**：预览缩放后支持中键按住拖拽平移（仅空白/成品图/标注捕获层，UI 区域
+  与左键标注不接管）；触控板捏合缩放灵敏度 ×5（像素模式 |deltaY|<40 判为触控板，
+  鼠标滚轮手感不变），缩放语义/边界/双击复位不变。
+- **中键平移闪动/跳位根治（`c93b709`）**：修复中键平移概率闪动/跳位——新增 `resultViewMath.ts` 纯函数；
+  平移唯一写口 `panBy`（当前 pan+增量→当前 zoom 钳制）、`zoomAt` 按新 zoom 钳制；
+  `panDrag` 记录 pointerId/捕获元素并加 `window.blur` 兜底，不再被其他指针打断；
+  后端 `Cmd::ResultMove` 增单调 `seq`、`accept_move_seq` 丢弃乱序/旧 seq。
+
+### 动效（统一令牌，`74d244f`）
+
+- 唯一数字源 `src/motion/tokens.ts`，Rust `src-tauri/src/motion.rs` 镜像（守卫校验同值）；
+  Apple 曲线 standard `cubic-bezier(0.25,0.1,0.25,1)`（CA 默认）/ enter `(0,0,0.58,1)`（CA Ease Out）/
+  exit `(0.42,0,1,1)`（UIKit easeIn）；时长 fast 100 / base 200 / slow 220 / morph 380 /
+  wake 140 / exit 120ms（另 quick 80 / state 160 / spring 320,140 / delay 60）。
+- hover Enter/Switch 220ms、Leave 120ms；标题异键前半 exit 淡出/后半 enter 淡入；
+  原生 DIM 渐入 100ms、退出渐隐 120ms；WinRT 过渡 morph 380ms 改 enter；WebView 原 M3 曲线统一改为
+  Apple 曲线（观感变化见 `docs/5-历史/旧版/07-消费端-重构计划.md` §2.39）；`check-motion` 扩至 8 条。
+
+### 性能与呈现（三模式共享路径 / 确认前奏 / 变换型边框）
+
+- **三模式共享路径优化（`ae179bc`）**：着色器 DXBC 进程级缓存 + 启动后台预热
+  （建链着色器编译 198–205ms→2.2–4.2ms；热键→overlay 362–380ms→171–244ms）、WGC 统一
+  光标策略 + 探针让出（早期唤醒 capture 258–260ms→26–29ms）、remap 同键去重、压暗渐入
+  DwmFlush 定拍（Present 31–33→11–12）、首帧上传直传（14.8–15→8–13.6ms）。
+- **确认前奏去重/并行（`0dad8a4`）**：有效映射决定去重 + 原始帧 clone 与 mapped 构建并行；全屏确认前奏
+  100→77ms，屏上“全亮反馈→开始缩”空档 ~95→42ms；唤醒固定成本未改。
+- **矩形缩放过渡变换型边框（`c978f36`）**：全屏动画中段 60–90ms 停顿根因为边框 ShapeVisual 尺寸动画；矩形缩放
+  过渡改廉价变换-only 边框（4 边 1D Scale + 4 固定半径弧角），1:1 窗口/区域保持原路径；
+  实测 DwmFlush-only 120Hz 无长停顿。测量口径修正：GDI BitBlt 采样会压 DWM 帧率，
+  动画期 DWM 节拍改用 DwmFlush-only 取证。
+- **椭圆/自由形缩放过渡变换型边框（`2096518`）**：椭圆/自由形缩放过渡同样扩展廉价变换边框（椭圆 128 段 3px 精灵段、
+  自由形路径分段 + 圆角连接点）；自由形改前复现 64.5ms 停顿，改后 DwmFlush-only 120Hz 无长停顿。
+
+### 界面（逐屏 UI / 提示条材质）
+
+- **逐屏独立 UI 管理（`db0b902`）**：ScreenUi 帧（屏逻辑空间 + 该屏 scale）+ 坐标桥；
+  NoticeHost/RegionBar/InvPanel 及 TopBar/Toolbar/StylePanel/PartialBar 等同族 UI 全部迁移，
+  双屏实机通过（TV 上逻辑尺寸与主屏一致、锚在落点屏内）。
+- **提示条材质统一（`10a1693`）**：提示条改用与标记工具栏相同的 `.nahida-surface` 材质/描边/阴影/墨色；
+  error/warning/success 仅叠加 wash，不新增第三套色板。
+
+### 开发（Vite watcher，`8690bfa`）
+
+- `vite.config.ts` 增加 `server.watch.ignored`（`src-tauri/target`、`target`、`logs`、临时、
+  `*.log`、`node_modules`、`.git`），修复 dev server 长时间空转 CPU 偏高；dev server 用完即关、
+  按需启动（与应用独立 exe 互斥）。
+
+### 呈现架构（WinRT Composition 迁移，已完成）
+
+- **呈现层迁到 WinRT `Windows.UI.Composition`（第一步 `8da8540`）**：`hdr_layer` 的 target/surface
+  由旧 DirectComposition 换成 `CreateDesktopWindowTarget` + Composition swapchain；旧 DComp
+  device/target/visual 树与淡出移除；DQ/Compositor/target/surface 失败回退 ForHwnd 整帧路径。
+- **取色胶囊恢复（第二步 `aacb740`）**：独立小 FP16 scRGB swapchain + 原 `PS_PICK_CAP`；
+  尺寸变化才重建，移动只改 Offset，按胶囊所在屏 SDR 白锚定。
+- **内容拆四层（第三步 `09651c1`）**：bg sharp（压暗+洞）+ bg blur + result（compose Tex_Final）
+  + 边框 ShapeVisual（矩形/椭圆/自由，3px 恒定，边框在最上）；提供 `NLS_HDR_SPLIT_OFF=1`
+  回退整帧 A/B 开关。
+- **过渡动画走合成器时间线（第四步 `d66d2b8`）**：四层同一条 380ms 曲线；`StartAnimation` 后
+  泵一次 DQ，动画期应用不逐帧 Present/recompose（实机 Present=0、recompose=0）。
+- **收尾（第五步 `d4fd57d`）**：清理旧 DComp 残留（移除 `Win32_Graphics_DirectComposition` feature、
+  删除旧 `clip_poc.rs`、更新历史注释）；WinRT DQ/target/surface/内容拆分四路失败注入验证回退到
+  ForHwnd 整帧路径（不崩溃、保存/复制正常，注入已移除）；`NLS_HDR_ANIMLOG=1` 新增内容重建/
+  姿态更新计数（rect 6 / ellipse 5 / free 4 轨）。单屏验收：动画期 Present=0、内容重建=0、
+  收口后静止 >4s 0 Present。
+
+### 修复
+
+- **窗口保存/复制与部分映射（`61cbd6e`）**：窗口模式保存/复制统一走
+  `build_gated`/`prepare_gated`（全不映射 raw PNG、全映射 mapped PNG、JXR/TIFF 永不映射；
+  删除窗口专用 PNG/JXR/TIFF 构建路径），窗口模式部分映射禁用；实机通过。
+- **切 HDR/SDR 闪旧帧（`b13fc47`）**：显示域与结果内容同帧原子提交；新增
+  `ContentId(session,capture)`，会话切换时作废旧帧缓存。
+- **自由形确认过渡卡顿（`7c8c0b3`）**：结果距离场 EDT 从渲染线程移到 place 预计算；
+  最大帧间隔 128ms → 11.6ms。
+- **框选拖动卡顿（`b991d0a`）**：遮罩/距离/弧长只在边框带内按行并行重建，矩形不建弧长表；
+  小/中选区 >16.7ms 帧 0。残余：大选区椭圆/自由 p95 16–18ms。
+- **前端可用性改读 plan 落点屏支持集（`db6a025`）**：`landingSupports` 由 `plan` 输出，
+  删除前端 `screens.find(landing) ?? screens[0]` 回退；映射可用性保持覆盖屏口径。
+- **落点屏只按鼠标位置（`654cf81`）**：去掉焦点回退；唤醒时用 `GetCursorPos` 命中显示器，
+  光标解析失败回退主屏。
+- **SDR 预览标注高亮三版（`5df9d1b`/`aa402f5`/`8feca27`）**：按用户裁定
+  高亮移出内容映射链，作为独立 UI 光晕层在域映射后叠加；光晕墨色由映射后的本体颜色决定
+  （HDR/raw 域保持 legacy 观感）；同时修正 SDR 预览在 HDR 屏上的标注基准域错配
+  （`#808080×1` 曾约 3 倍过亮）。第三版取代前两版的映射域内补丁。
+- **plan 复位/渲染顺序、Windows 编号、意图必填、删死字段（`c6e4471`）**：plan 随会话/阶段复位并先重算再渲染；删除
+  `layout_ordinals`，统一 Windows 显示器编号 `display_num`；`PlanIntent` 全字段必填、
+  `refresh` 无默认参数，删除 `screenView` 死字段，Rust `Intent` 去 `Default`。
+- **视图唯一来源（`e1672f9`）**：`viewMode` 仅由 `plan.view` 派生，用户选择只写 `viewIntent`
+  （未选=null）；删除前端默认视图推导、`viewTouched`、`setResultScreenHdr` 等；窗口模式也
+  走 `region_resolve` 建立 plan；默认视图只看落点屏支持集（06 §1/§2）。
+
+### 已知限制
+
+- **自由形极端复杂度（仅记录、不适配）**：自由形图形复杂度离谱时虚线抽搐/卡；一般图形正常。
+- **唤醒固定成本（仅记录，未做）**：每次唤醒重建 `hdr_layer` 时 `D3D11CreateDevice`
+  30–39ms、WinRT/交换链后首个资源创建 ~36–63ms；未做跨会话共享设备/窗口。
+- **WebView2 多屏 DPI 限制**：单 WebView 单一 `RasterizationScale`，多屏混合 DPI 下存在已知
+  平台问题（WebView2Feedback #5253/#4826）；UI 侧已由逐屏独立管理（ScreenUi 帧，
+  `db0b902`）在单 WebView 内补偿，平台限制本身仍在。
+- **测量口径**：GDI BitBlt 屏幕采样会压 DWM 合成帧率（并发时 DwmFlush ~8.3ms→
+  ~16.5–17.3ms）；动画期 DWM 节拍用 DwmFlush-only 取证（`docs/5-历史/旧版/07-消费端-重构计划.md` §2.46）。
+- **用户验收状态（2026-12-16）**：窗口亮区保持与椭圆/自由形变换型边框（`2096518`）以及半透明光晕、橡皮擦滚轮、预览平移、平移跳位（`0225ad4`/`39341e9`/`c93b709`）
+  均已实机确认通过（光晕/橡皮擦/预览平移无反馈问题，平移跳位修复后确认）；自由形极端复杂度用户明确不做。
+- **未测**：其它缩放组合（本机无环境）；非标注意义的独立 HDR 视频/游戏夹具。双 HDR 理论支持、
+  用户确认暂不测试。
+
+### 验证
+
+- `verify-all.ps1` 全过（**历史：改名前代码基线 `c93b709`；当时 286 unit**；清理旧名后 2026-12-16 复验为 288 passed / 25 ignored，见上）：**286 unit / 25 GPU smoke / 守卫 59 / check-motion 8 /
+  screen-ui 15 / clippy / vue-tsc / build(含 exe 新鲜度)**（`D:\dsh_data\d57-evidence\verify-all.log`；
+  光晕/预览交互批次为 `D:\dsh_data\d54-d56-evidence\verify-all.log`，窗口亮区/变换边框批次为 `D:\dsh_data\d52-d53-evidence\verify-all.log`）。
+- 实机（单屏 2880×1800 HDR 开，SDR 白 240）：全映射 HDR 内容→只 PNG；全不映射 HDR→PNG+JXR+TIFF；
+  全不映射 SDR 域→只 PNG；部分映射→HDR+PNG；设置不勾 HDR→只 PNG。
+- WinRT 时间线动画实机：动画期 Present=0 / recompose=0；框选实机：小/中选区 >16.7ms 帧 0，
+  大选区椭圆/自由 p95 16–18ms（残余）。
+- 跨屏补测（2026-12-15）：`docs/5-历史/旧版/07-消费端-重构计划.md` §2.28 八项（逐屏映射/几何/PNG/JXR/TIFF/部分映射/过渡动画/选区边框提示/
+  唤醒落副屏按鼠标位置）+ `§2.33` 剩余两项（全不映射 + 域 HDR、真 HDR 内容）通过；
+  逐屏独立 UI 管理已由 `db0b902` 修复并双屏实机通过（含 PartialBar/InvPanel 展开面板）；
+  独立 HDR 视频/游戏夹具未测。
+- 标注高亮实机双屏：HDR 预览与 SDR 预览（HDR 屏）同色本体逐像素相同；GPU 读回 SDR 预览标注
+  基准域修正后灰 0.648（修复前 1.942）；regions 混合拓扑由 GPU smoke 覆盖。
+- 双屏提示条 DPI 实测：TopBar/Toolbar/StylePanel 通过；NoticeHost 与 RegionBar/InvPanel 问题
+  当次登记为逐屏 UI 缺失，后由 `db0b902` 逐屏独立 UI 管理修复（`docs/5-历史/旧版/07-消费端-重构计划.md` §2.34）。
+- 双屏实机：窗口 hover 全后端遮挡/可见区、WS_POPUP 遮挡修正、圆角与过渡、统一动效；
+  hover Switch 曲线/定时器与亮暗过渡（DwmFlush 定拍），静止 0 Present；
+  三模式共享性能/确认前奏/变换型边框（热键→overlay 171–244ms、全屏确认前奏 100→77ms、
+  动画期 DwmFlush-only 120Hz 无长停顿）；窗口确认亮区保持（48.5ms 空档→0）。
+  半透明标注（HDR/SDR/TV 预览与保存）选中/悬停与未选中逐值一致、光晕环带不变；
+  橡皮擦滚轮调大小、中键拖拽平移、触控板缩放 ×5、中键平移闪动/跳位根治
+  （CDP/实机重复拖动、生命周期与回归通过）。上述最新一轮修复已由用户实机确认通过（2026-12-16）。
+
+## 12.7.0 — 2026-12-06（本地版，未发布）
+
+### 行为变更
+
+- **取色浮层改为后端原生胶囊**：悬浮胶囊的底色、1px 描边、HDR 色块全部由 D3D 绘制
+  （FP16 预乘 surface + SDF），WebView 只叠 `#RRGGBB` 与亮度倍数文字。
+  色块使用采样点的 **raw scRGB**，HDR 内容 >1 的亮度不再被 8-bit 截断；
+  胶囊底色按**所在显示器**的 SDR 白点锚定，与旁边的软件面板同亮。
+- 胶囊宽度贴合内容（前端量 DOM 文字盒后回传），不再固定 176px 留白。
+- 未进入 HDR 显示路径时（纯 SDR / 无原生层），取色浮层回退到 DOM 自绘，且改为不透明实底。
+
+### 修复
+
+- 取色浮层「一半白一半灰」：根因是 `.result-wrap.hdr` 的 60px/40% 黑 DOM 投影画在
+  WebView 上、而 WebView 位于原生层之上，把靠近成品图边缘的胶囊压暗——已移除该投影。
+- 取色胶囊隐藏后复现时「只剩文字」：隐藏清空内容后，参数签名命中导致内容未重挂。
+- 取色偶发「采样点超出选区」：显示帧可能只是选区的一部分，坐标换算与越界判定改为
+  以选区原点为准，显示帧只用于取映射域。
+- 取色失败提示（图下半部分必现）同上条根因。
+- **完成态标注不可见**：成品图改为独立 surface 烘焙后，`PS_FG` 只采底图、没有消费者
+  采样 compose/标注层 —— 现按 overlay 采样（compose ping 直接作源；旧 v1 标注靶 over
+  到底图），并在 `recompose` 后统一重烘成品图 surface（改标注即可见）。
+- **复制改为与保存完全统一的管线**（此前两者各有一条链）：`copy_capture` 直接调用
+  保存的 `build_gated` / `build_window_gated`（同一内容门控、同一 `ToneAdj`、`Custom`
+  的帧级 filmic 一致），把「保存会写出的那张 PNG」解码成 BGRA8 放剪贴板；标注改为
+  按元素几何下发、由后端同一条 compose 合成（前端不再渲染标注位图）。原实现在
+  「自定义」色调映射下与保存亮度差距极大（e2e maxDelta 145）。
+  剪贴板只承载 8bit 语义：由同一张保存图解码出 BGRA8，再编码 8bit PNG 与 DIBV5
+  （像素同源，仅 8bit 取整；不依赖 16bit CF_PNG 的消费端兼容性）。
+- **热键失败不再有行内红字**：主键/连拍键的「注册失败（可能被其他应用占用）」原来既写
+  行内红字又弹 toast（重复且红字会折两行）。行内提示删除，统一走顶部 toast；错误
+  toast 加左侧红色色条 + 淡红底 + 同色文字，成功提示用绿色色条，一眼可辨。
+- **提示条版式改为单行贴合内容**：消息、动作、详情、关闭同一行，卡片宽度贴合内容
+  （不再出现动作右侧大片空白）；「详情」改为行内链接展开，不再单独占一行。- **复制提示要等上一条提示到期才出现**：通知是单条队列——「已保存」显示 3s 期间点
+  复制，「已复制」被排在队尾。用户动作反馈（保存/复制/失败）改为**抢占式**，完成即
+  显示；两个提示的事件节点本来就都在操作完成之后（保存等落盘、复制等剪贴板写入）。
+- **标注工具栏 / 样式面板首帧过大再回缩**：`geomAligned` 门控在分支整理时丢失 —— 已
+  恢复（几何/DPR 对齐前不渲染，出现即正确尺寸），工具栏与样式面板同源。
+- 选区确认闪 / 取消闪 / 迟到命令回退：完成态切换原子化 + 显示状态代际（`state_gen`）。
+- 标注工具栏首帧 DPI 补偿过大、入场动画覆盖内联缩放：几何对齐后再显示、动画只动
+  opacity/translate。
+- 选区工具条定位：跟随选区所在屏并排在选区下方（跨屏取相交最大屏）。
+
+### 内部
+
+- 统一视觉栈：`LayerVisuals` + `DisplayState` + `apply`，阶段只改属性不再各走渲染分支；
+  完成态成品图使用独立 FP16 DComp surface（压暗之上），背景一次烘焙。
+- WGC 帧池 3→2（删 `last_frame`，latest 常驻换新）：唤醒抓帧 248ms → 44ms。
+- 启动链去 clone：`ScRgbBuf` 所有权直交原生层，省约 110MB CPU 峰值拷贝。
+- 质量门禁：`gate.ps1`（clippy -D warnings / vue-tsc / vite build / cargo test）+
+  `check-dup-calls.ps1`（3 条断言）。
+- 观测手段：`NLS_NO_SELF_EXCLUDE=1` + ffmpeg `ddagrab=1:output_fmt=16bit` + raw FP16 读数
+  （见 `README.md` 与 `docs/5-历史/旧版/03-取色器原生胶囊-复盘.md`）。

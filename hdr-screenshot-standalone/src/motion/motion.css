@@ -1,0 +1,98 @@
+/* 动效模块 · 令牌与语义过渡（唯一数字来源见 `tokens.ts`，CSS 侧同值镜像）
+ *
+ * 结构：
+ *   1) 基础令牌：D44 统一规范（参考 Apple Core Animation / UIKit 官方曲线）：
+ *      曲线 standard（CA 默认）/ enter（CA Ease Out）/ exit（UIKit easeIn）；
+ *      时长 fast/base/slow/morph/wake/exit/quick/state + spring 响应 + 延迟
+ *   2) 五种语义过渡模式：axisY / axisX / axisXBack / fade / scale（执行器 Motion.vue；
+ *      transform 由 JS 驱动）——组件统一通过 <Motion mode="..."> 使用
+ *   3) 设置窗整窗 pop（窗口级出现/关闭，不属于页面内过渡）
+ *
+ * 令牌同值由 `scripts/check-motion.ps1` 与 `tokens.ts`、`src-tauri/src/motion.rs`
+ * 三方校验。组件里禁止再写裸毫秒/裸曲线；语义别名一律 `var()` 指向上面的基础令牌。
+ */
+:root {
+  /* ---------- 基础令牌 ---------- */
+  --m-dur-fast: 100ms; /* 退场（快：让开视线）；原生压暗渐入 */
+  --m-dur-base: 200ms; /* 入场（慢：要被看见） */
+  --m-dur-slow: 220ms; /* 整窗、大面板、原生窗口 chrome（hover 进入/切换） */
+  --m-dur-morph: 380ms; /* 容器变换（JS 驱动，仅登记） */
+  --m-dur-wake: 140ms; /* 原生层唤醒淡入 / 展开内容淡入 */
+  --m-dur-exit: 120ms; /* 原生层退出淡出 / 面板关闭 */
+  --m-dur-quick: 80ms; /* 滑杆拇指等微交互 */
+  --m-dur-state: 160ms; /* WebView 界面状态变化（悬停底色、页签切换） */
+  --m-dur-spring-in: 320ms; /* Apple WWDC18 弹簧响应：入场 */
+  --m-dur-spring-out: 140ms; /* Apple WWDC18 弹簧响应：退场 */
+  --m-delay-content-in: 60ms; /* 等布局先长出来再淡入 */
+  /* 曲线（Apple 官方口径）：standard = Core Animation 默认
+     (0.25,0.1,0.25,1)；enter = Core Animation Ease Out (0,0,0.58,1)；
+     exit = UIKit easeIn (0.42,0,1,1)。 */
+  --m-ease-standard: cubic-bezier(0.25, 0.1, 0.25, 1); /* 屏幕内状态/位置变化（含 hover 切换几何） */
+  --m-ease-enter: cubic-bezier(0, 0, 0.58, 1); /* 出现/进入（含 hover 进入、切换标题/边框可见度） */
+  --m-ease-exit: cubic-bezier(0.42, 0, 1, 1); /* 消失/退场 */
+
+  /* ---------- 设置窗/微交互（语义别名，值全部指向上面的基础令牌） ---------- */
+  --m-dur-expand: var(--m-dur-base); /* 就地展开/收起（如色盘，网格行过渡） */
+  --m-dur-content-in: var(--m-dur-wake); /* 展开内容淡入 */
+  --m-dur-out: var(--m-dur-exit); /* 关闭缩出 */
+  --m-dur-window: var(--m-dur-base); /* 设置窗入场 */
+  --m-dur-tab: var(--m-dur-state); /* 设置页内容切换 */
+  --m-ease-plain: var(--m-ease-standard);
+  --m-ease-window: var(--m-ease-enter);
+  --m-ease-out: var(--m-ease-exit);
+}
+
+/* ================= 语义过渡模式 =================
+ * 模式执行器在 `Motion.vue`（WAAPI）：CSS 类会被组件自身 transition 覆盖，
+ * 上一版用 CSS transition 时动画整体消失，故不再保留类定义。
+ * 这里只保留令牌与设置窗整窗 pop（窗口级特例）。
+ */
+
+/* ================= 设置窗整窗 pop（窗口级特例） ================= */
+@keyframes m-settings-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ================= 档位滑动指示器（S8，v-seg-pill） =================
+ * 外观**唯一来源**：颜色/圆角/层级/过渡都在这里；JS（segPill.ts）只写
+ * transform / height / opacity 这些几何量——不允许 JS 内联写外观再由宿主覆盖。
+ * 宿主按需覆盖外观时用样式表规则（如设置页 `.tabs :deep(.m-seg-pill)`）。
+ */
+.m-seg-pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0; /* JS 按当前档位实测赋值（真实宽度，圆角不会被缩放拉扁） */
+  height: 0; /* 同上 */
+  border-radius: 5px; /* 标注样式档位的小按钮口径 */
+  background: var(--nahida-green);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  /* 位置走 transform（不重排），宽度走真实 width（圆角保持正圆角）——
+     与设置页标签指示器同一做法。 */
+  transition:
+    transform var(--m-dur-base) var(--m-ease-standard),
+    width var(--m-dur-base) var(--m-ease-standard);
+}
+
+/* 首帧定位不播动画（JS 用 data-instant 标记一帧） */
+.m-seg-pill[data-instant] {
+  transition: none;
+}
+
+/* 层级契约（结构性，不是逐个控件打补丁）：指示器是 absolute（z-index 0），
+   静态子元素会被它盖住（2026-12-09 实机：粗细圆点被绿块压住）。指示器恒为
+   **首子元素**，所以用兄弟选择器把所有排在它后面的子元素抬到它上面——
+   新加的档位控件不需要再各自写 position/z-index。 */
+.m-seg-pill ~ * {
+  position: relative;
+  z-index: 1;
+}

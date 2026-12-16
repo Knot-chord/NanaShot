@@ -1,0 +1,118 @@
+/* 捆绑字体 HarmonyOS Sans SC（2026-09-04 字体收尾）：华为免费商用许可
+ * （许可条款见随包 LICENSE-update.txt；设置窗有显著使用声明）。
+ * 可变字体 font-weight 100-900；SC 款经 cmap 检测同时覆盖西文 Latin 与
+ * 中文 CJK，单文件支撑中英混排——无需再捆绑西文基础款。
+ * 路径相对本文件（src/styles/），vite 构建时自动复制进 dist 并重写 URL。 */
+@font-face {
+  font-family: "HarmonyOS Sans SC";
+  src: url("../asset/fontes/HarmonyOS Sans/HarmonyOS_Sans_SC.ttf")
+    format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Nahida 主题令牌（原 Nahida UI 令牌包，2026-09-01 批 E：ui 包退役后令牌
+ * 内联于此——只搬被引用的变量，死变量不搬；值与原 tokens.css 一致）。
+ * 设计语言（2026-11 冷调浅草绿重构）：低饱和、不用纯色、冷基调；清新草绿主色 /
+ * 冷中性近白底。旧「暖米白底 + 偏黄橄榄绿」在 HDR/SDR 双屏均泛红，故整体去暖
+ * 转冷（根因与定档详见《技术经验手册》§三十四）。 */
+:root {
+  --nahida-green: #9ec07c; /* 抹茶绿·暖偏（H≈90 S≈35 L≈62）：主色、选中态、主要按钮 */
+  --nahida-green-deep: #40532d; /* 深叶绿（H≈90）：选中态上的文字/图标 */
+  --nahida-green-soft: #bfd2ac; /* 浅抹茶（H≈90）：hover 提亮 */
+  --nahida-ink: #33403a; /* 墨色：正文（冷灰绿·G≥R>B，去旧暖深灰 #46413a） */
+  --nahida-ink-soft: #5c6b62; /* 次级正文/说明文字（比 ink 淡一档，同冷调） */
+  --nahida-text-on-green: var(--nahida-green-deep);
+  /* 纵深/信息点缀 teal（替代旧金色做层次，克制使用） */
+  --nahida-teal: #2f7d74;
+  /* r7 浅色亚克力（迁移期兼容令牌）：2026-11 已全局去 backdrop-filter，本组仅保留
+     不断链引用（值不变）；新材质一律走下方 surface 令牌。 */
+  --nahida-glass-border: rgba(255, 255, 255, 0.6);
+  --nahida-hover-green: rgba(158, 192, 124, 0.14);
+  /* 危险/取消语义统一色（E5 裁定 2026-11-02；2026-11 冷调重构去砖红暖底更干净）：
+     低饱和红（去/退/删/清除类动作——顶部标注工具栏✕、部分映射子工具栏取消、
+     设置-日志-清除日志），与草绿主色区分；收一源防各文件分叉。 */
+  --nahida-danger: #b4453c;
+  --nahida-danger-wash: rgba(180, 69, 60, 0.1);
+  /* 警告语义（D49 上收：取值原在 NoticeHost 局部硬编码，现统一令牌单源）：
+     低饱和琥珀字色 + 淡 wash；提示条严重级在工具栏同源表面上叠此色。 */
+  --nahida-warning: #8a5f12;
+  --nahida-warning-wash: rgba(192, 139, 46, 0.1);
+  /* 成功语义 wash = 既有草绿淡底令牌的语义别名（不新增色值） */
+  --nahida-success-wash: var(--nahida-hover-green);
+  --nahida-radius: 10px;
+  --nahida-font-sm: 13px;
+  /* 标注文字统一字体栈（2026-09-04 r15 字体统一）：与 render.ts ANNO_FONT_STACK
+     、画布测量严格同序——HarmonyOS Sans SC（b 站客户端同款，华为免费商用
+     许可；捆绑字体就位/系统已装时自动生效，否则回退雅黑）→ 微软雅黑（textarea
+     与画布渲染同栈，修复确认前后字形不一致）→ Segoe UI 西文兜底。 */
+  --nahida-font-stack: "HarmonyOS Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+
+  /* 去模糊材质令牌（2026-11-06 视觉换血；2026-11 冷调浅草绿重构：去暖米白改冷中性
+     近白底 + 阴影降两级 + 移除噪点引用，整体轻盈不黏重）：不再靠模糊同窗装饰层
+     营造玻璃感，改「高不透明度纯色底 + 极细渐变反光边 + 柔化冷调阴影」的视觉欺骗，
+     零模糊开销。旧 --nahida-glass-* 仍保留（迁移期兼容），新材质一律走下列 surface 令牌。 */
+  --nahida-surface: rgba(246, 250, 247, 0.9); /* 冷中性近白高不透明底：替代 blur 玻璃底，任意背景可读 */
+  --nahida-surface-solid: #f6faf7; /* 不透明冷近白（需实底处用，如 hover 转实底） */
+  /* 极细线性渐变反光边：模拟玻璃边缘 catch-light（上亮下淡），配合 border 使用 */
+  --nahida-surface-border: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.68),
+    rgba(255, 255, 255, 0.28)
+  );
+  /* 柔化两级阴影（冷调、去三层黏重栈）：近层定形 + 远层浮起 */
+  --nahida-shadow-1: 0 1px 2px rgba(52, 64, 58, 0.06);
+  --nahida-shadow-2: 0 8px 24px rgba(52, 64, 58, 0.1);
+  --nahida-shadow-stack: var(--nahida-shadow-1), var(--nahida-shadow-2);
+
+  /* 全局动效纪律（D44）：动效只允许作用于 transform / opacity / background。
+     --nahida-* 只作兼容别名，值指向 motion 令牌（唯一数字来源 src/motion/tokens.ts）：
+     standard = Apple Core Animation 默认曲线；state = 160ms 界面状态变化时长。 */
+  --nahida-ease: var(--m-ease-standard);
+  --nahida-dur: var(--m-dur-state);
+}
+
+/* 全局基线：窗口级样式重置。
+ * 2026-09-04 原生 HDR 层路线（换思路）：overlay 已透明化（两层架构——透明
+ * WebView2 上层 + 下层原生 D3D11 HDR10 垫层，透明窗与 HDR swap chain 的
+ * 互斥只约束同一窗口，分层无冲突，POC P0-INT-1 验收）；html/body 背景
+ * 必须透明，否则不透出下层原生 HDR 层快照（旧「不透明化防白闪」决策退役）。 */
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  color: var(--nahida-ink);
+  /* r15 字体统一：全站 UI 用捆绑 HarmonyOS Sans SC（详见 :root 变量注释） */
+  font-family: var(--nahida-font-stack);
+  user-select: none;
+}
+
+/* 去模糊材质单一来源（2026-11-06 阶段 B 碎片化收敛；2026-11 冷调重构去噪点层）：
+ * 所有「冷近白面板/工具条/胶囊」容器统一加此类，取代各文件内联的同一套背景栈。
+ * 冷调重构后仅保留 2 层（表面 + 反光边），噪点层不再挂入（纯净去黏重）。
+ * 容器自身的定位/尺寸/圆角/内边距仍由各 scoped 规则负责（不与此类重叠，无特异性冲突）。
+ * 渐变反光边靠 border-box 层 + border:1px transparent 露出，故圆角由容器 scoped 定。 */
+.nahida-surface {
+  background-image: linear-gradient(var(--nahida-surface), var(--nahida-surface)),
+    var(--nahida-surface-border);
+  background-clip: padding-box, border-box;
+  background-origin: padding-box, border-box;
+  background-repeat: no-repeat, no-repeat;
+  border: 1px solid transparent;
+  box-shadow: var(--nahida-shadow-stack);
+}
+
+/* 悬停提亮变体：冷近白转不透明实底（保留渐变反光边），供可点容器 :hover 取用 */
+.nahida-surface-hover:hover {
+  background-image: linear-gradient(
+      var(--nahida-surface-solid),
+      var(--nahida-surface-solid)
+    ),
+    var(--nahida-surface-border);
+}

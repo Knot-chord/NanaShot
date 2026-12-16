@@ -1,0 +1,4 @@
+# 固定工具链通道：克隆者若无默认 toolchain，rustup 会按此文件自动安装 stable，
+# 避免 "no default is configured" 类报错；也防止 nightly 默认者漂移。
+[toolchain]
+channel = "stable"

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NanaShot</title>
+    <style>
+      /* 不透明窗口（r10 HDR 显示链）：首帧前黑底防白闪；
+         快照就绪后由各窗口自垫背景（overlay 快照铺满 / settings 毛玻璃快照） */
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #000;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <!-- 首航时间线 t0（2026-10-13 首航优化）：module 脚本执行前打点，
+         main.ts / OverlayWindow 以此为基准归因启动耗时（同步内联无阻塞） -->
+    <script>window.__tNav = performance.now();</script>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

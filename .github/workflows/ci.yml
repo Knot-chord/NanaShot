@@ -1,0 +1,66 @@
+name: ci
+
+# 门禁三关：
+#   1) cargo clippy --all-targets -- -D warnings
+#   2) cargo test --lib
+#   3) vue-tsc --noEmit + vite build（类型过不等于构建过）
+#
+# 本仓库根是 pnpm workspace（pnpm-workspace.yaml），应用在 hdr-screenshot-standalone/，
+# 所以前端命令必须带 --filter、Cargo 命令必须带 --manifest-path。
+# 门禁项与 hdr-screenshot-standalone/.github/workflows/ci.yml 一致，只是适配到仓库根。
+#
+# 工具链通道以根 rust-toolchain.toml 为准（当前 stable）：
+# `-D warnings` 在 CI 上以 stable 为准；本机发布用 rustc 1.96.0 已验证通过。
+# 这是公开仓库的「兜底报警」，不是商用 CI：不跑矩阵、不做覆盖率、不加机器人。
+#
+# 注意：
+# - pnpm 版本由根 package.json 的 "packageManager" 决定，不要再给
+#   pnpm/action-setup 写 version，否则会报 "Multiple versions of pnpm specified"。
+# - 默认分支接受 main / master，避免一次改名把 CI 打成静默失效。
+# - 不跑 GPU smoke（全 #[ignore]，需要真实 GPU 与会话；见 docs/test-matrix.md）。
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable   # 与 rust-toolchain.toml 同一个通道，避免工具链漂移
+        with:
+          components: clippy
+
+      # 600+ crate 的依赖树不缓存时每次 30min+；key 绑定 Cargo.lock。
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: hdr-screenshot-standalone/src-tauri
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Frontend type check
+        run: pnpm --filter @nanashot/hdr-screenshot-standalone exec vue-tsc --noEmit
+
+      - name: Frontend build
+        run: pnpm --filter @nanashot/hdr-screenshot-standalone exec vite build
+
+      - name: Rust clippy
+        run: cargo clippy --manifest-path hdr-screenshot-standalone/src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --manifest-path hdr-screenshot-standalone/src-tauri/Cargo.toml --lib

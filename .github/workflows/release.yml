@@ -1,0 +1,177 @@
+name: release
+
+# 打 v* 标签（或手动触发）时构建 **NSIS 安装包 + 便携 zip** 并创建草稿 Release。
+#
+# 发布形态（务必与 tauri.conf.json 对齐）：
+#   bundle.active = true / targets = ["nsis"] / externalBin = ["binaries/hkswallow"]
+#   安装包  = NanaShot-Setup-<version>-x64.exe（单 exe；currentUser，
+#             装到 %LOCALAPPDATA%\NanaShot，含两个 exe + uninstall.exe）
+#   便携包  = NanaShot-<version>-windows-x64-portable.zip
+#             （两个 exe 必须同目录 + LICENSE + 字体许可 + SHA256SUMS.txt）
+# hkswallow.exe 是产品组件（改键录制期吞键的独立进程），主进程从 current_exe
+# 同级目录定位它；漏发会让「热键录制」静默降级成怪毛病。
+#
+# 步骤：pnpm build → cargo build --release --features custom-protocol
+#   → 复制 sidecar（binaries/hkswallow-x86_64-pc-windows-msvc.exe）
+#   → pnpm exec tauri build --bundles nsis --features custom-protocol。
+#   custom-protocol 必须启用，否则 release 会导航到 devUrl（见 README 发布一节）。
+#   ⚠ Tauri CLI 2.13.0 的 tauri build 不会自动启用 Cargo.toml 的自定义
+#   custom-protocol feature：漏传时会用 default 重编并覆盖 release/NanaShot.exe，
+#   安装包内的 exe 回退到 devUrl。因此 tauri build 也必须显式带该 feature；
+#   后续 "Verify custom-protocol feature" 步骤用最新 bin-NanaShot 指纹兜底校验。
+#
+# 代码签名（Authenticode）尚未接入：Windows 会显示 SmartScreen 未知发布者提示，README 已说明。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要创建的 Release 标签（例如 v0.1.0）"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable   # 与根 rust-toolchain.toml / ci.yml 同通道
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: hdr-screenshot-standalone/src-tauri
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 版本三处一致：Cargo.toml / tauri.conf.json / package.json。
+      # 当前 tauri.conf.json 的 version 是字面量（0.1.0），不是 ../package.json，
+      # 因此统一用仓库脚本校验。
+      - name: Verify version consistency
+        shell: pwsh
+        run: pwsh -File hdr-screenshot-standalone/scripts/check-version.ps1
+
+      - name: Build frontend
+        run: pnpm --filter @nanashot/hdr-screenshot-standalone run build
+
+      - name: Build release binaries
+        run: cargo build --release --features custom-protocol --manifest-path hdr-screenshot-standalone/src-tauri/Cargo.toml
+
+      - name: Prepare sidecar
+        shell: pwsh
+        run: |
+          $rel = "hdr-screenshot-standalone/src-tauri/target/release"
+          $bin = "hdr-screenshot-standalone/src-tauri/binaries"
+          foreach ($f in @("NanaShot.exe", "hkswallow.exe")) {
+            if (-not (Test-Path "$rel/$f")) { throw "缺少构建产物 $rel/$f" }
+          }
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+          Copy-Item "$rel/hkswallow.exe" "$bin/hkswallow-x86_64-pc-windows-msvc.exe" -Force
+
+      - name: Build NSIS installer
+        working-directory: hdr-screenshot-standalone
+        run: pnpm exec tauri build --bundles nsis --features custom-protocol
+
+      # 兜底：确认 tauri build 的 cargo 确实带上了 custom-protocol（否则安装包内 exe 会连 devUrl）。
+      - name: Verify custom-protocol feature
+        shell: pwsh
+        run: |
+          $fp = "hdr-screenshot-standalone/src-tauri/target/release/.fingerprint"
+          $latest = Get-ChildItem $fp -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object {
+              $j = Join-Path $_.FullName "bin-NanaShot.json"
+              if (Test-Path $j) { Get-Item $j }
+            } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $latest) { throw "找不到 bin-NanaShot 指纹，无法确认 custom-protocol feature" }
+          $features = (Get-Content $latest.FullName -Raw | ConvertFrom-Json).features
+          if ($features -notmatch "custom-protocol") {
+            throw "最终 NanaShot release 构建未启用 custom-protocol（features=$features）；tauri build 必须带 --features custom-protocol"
+          }
+          Write-Host "PASS  bin-NanaShot features = $features"
+
+      - name: Package release assets
+        shell: pwsh
+        run: |
+          $conf = Get-Content "hdr-screenshot-standalone/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+          $version = $conf.version
+          $productName = $conf.productName
+          $rel = "hdr-screenshot-standalone/src-tauri/target/release"
+          $setup = Join-Path $rel ("bundle/nsis/{0}_{1}_x64-setup.exe" -f $productName, $version)
+          if (-not (Test-Path $setup)) {
+            throw "缺少 NSIS 安装包 $setup"
+          }
+          $stage = "dist-release"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          $portable = Join-Path $stage "portable"
+          New-Item -ItemType Directory -Force -Path $portable | Out-Null
+
+          # 便携 zip：两个 exe + LICENSE + 字体许可 + SHA256SUMS（不含文档/清单）
+          Copy-Item "$rel/NanaShot.exe" $portable
+          Copy-Item "$rel/hkswallow.exe" $portable
+          if (-not (Test-Path "LICENSE")) { throw "缺少 LICENSE" }
+          Copy-Item "LICENSE" $portable
+          $font = "hdr-screenshot-standalone/src/asset/fontes/HarmonyOS Sans/LICENSE-update.txt"
+          if (-not (Test-Path $font)) { throw "缺少字体许可 $font" }
+          Copy-Item $font (Join-Path $portable "LICENSE-HarmonyOS-Sans.txt")
+          Get-ChildItem $portable -File | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content (Join-Path $portable "SHA256SUMS.txt") -Encoding ascii
+          $zip = Join-Path $stage ("NanaShot-{0}-windows-x64-portable.zip" -f $version)
+          Compress-Archive -Path (Join-Path $portable "*") -DestinationPath $zip -Force
+          Remove-Item $portable -Recurse -Force
+
+          # 安装包（ASCII 文件名；内部 ProductName=NanaShot / FileVersion=0.1.0）
+          $setupAsset = Join-Path $stage ("NanaShot-Setup-{0}-x64.exe" -f $version)
+          Copy-Item $setup $setupAsset -Force
+          Copy-Item "LICENSE" (Join-Path $stage "LICENSE") -Force
+
+          # Release 资产级校验清单（安装包 + 便携 zip）
+          Get-ChildItem $stage -File | Where-Object { $_.Extension -in @(".exe", ".zip") } | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content (Join-Path $stage "SHA256SUMS.txt") -Encoding ascii
+          Get-ChildItem $stage | Select-Object Name, Length
+
+      - name: Create draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: "NanaShot ${{ inputs.tag || github.ref_name }}"
+          draft: true
+          prerelease: false
+          files: |
+            dist-release/*.exe
+            dist-release/*.zip
+            dist-release/SHA256SUMS.txt
+            dist-release/LICENSE
+          body: |
+            Windows x64 发布物：
+
+            - **安装包（单 exe，推荐）**：`NanaShot-Setup-<版本>-x64.exe`。
+              双击安装到 `%LOCALAPPDATA%\NanaShot`（当前用户，无需管理员权限），
+              同时安装主程序与 `hkswallow.exe`，并带卸载程序；支持中文/英文安装界面。
+            - **便携包**：`NanaShot-<版本>-windows-x64-portable.zip`。
+              解压到任意目录，**两个 exe 必须放在同一目录**：
+              - `NanaShot.exe` 主程序
+              - `hkswallow.exe` 改键录制期吞键的辅助进程（缺失会导致改键异常）
+            - 资产校验：`SHA256SUMS.txt`（安装包与便携 zip）。
+
+            **未代码签名**：首次运行安装包或 exe 可能触发 Windows SmartScreen「Windows 已保护你的电脑 /
+            未知发布者」→ 点「更多信息」→「仍要运行」。请用 `SHA256SUMS.txt` 核对哈希；若下载文件带
+            隔离标记，可先 `Unblock-File`（或文件属性 → 解除锁定）。未来接入 OV/EV 证书或
+            Azure Trusted Signing 可消除该提示。
+
+            默认热键 `Shift+F1`。HDR 屏截图需 Windows 11 + 打开 HDR 的显示器。
+            详细变更见 `CHANGELOG.md`，已知限制见 `limitations.md`。
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

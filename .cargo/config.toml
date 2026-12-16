@@ -1,0 +1,13 @@
+# 代码\.cargo\config.toml —— 仓库级 cargo 配置（随 git 提交，团队/CI 一致）
+# crates.io 直连国内慢/易失败，用 rsproxy 稀疏索引加速（与 poc 区同源配置，全项目镜像源统一）。
+# cargo 从当前目录向上查找 .cargo\config.toml，放仓库根 代码\ 即覆盖整个仓库所有 cargo 操作。
+# 不含敏感信息，可安全提交。
+
+[source.crates-io]
+replace-with = 'rsproxy-sparse'
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+
+[net]
+git-fetch-with-cli = true
