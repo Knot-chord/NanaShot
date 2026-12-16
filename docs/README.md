@@ -1,9 +1,9 @@
 # NanaShot · 技术文档（深度参考）
 
-> **这是什么**：Windows 11 HDR 截图工具的现行技术文档主入口 / 文档总地图。代码与文档同在当前仓库 `baseline/p4` 分支（2026-12-16，HEAD `a32ed65`）；逻辑主线为 `refactor/logic @ c93b709`（保存格式、WinRT 呈现层与 hover/性能/预览交互等收口后），其上已完成 NanaShot/0.1.0 改名、默认热键 `Shift+F1`、图标定稿与发布构建修复。
+> **这是什么**：Windows 11 HDR 截图工具的现行技术文档主入口 / 文档总地图。代码与文档同在当前仓库 `baseline/p4` 分支（2026-12-17，0.1.1 补丁）；逻辑主线为 `refactor/logic @ c93b709`（保存格式、WinRT 呈现层与 hover/性能/预览交互等收口后），其上完成 NanaShot 改名、默认热键 `Shift+F1`、图标定稿、0.1.0 发布与 0.1.1 修复。
 > **与根 README 的分工**：根 [`README.md`](../README.md) = **最短上手路径**（为什么做它 → 给谁用 → 功能清单 → 怎么用 → 原理 → 注意事项/限制 → 排障 → 开发/文档/许可）；本文件 = **文档总地图**，逐篇说明“它是干什么的、读它解决什么问题”，并给深度阅读/排障路径。细节只在对应文档写一次，这里不重复。
 > **权威顺序**：产品规则（设计裁定） → [`1-产品与设计/04-消费端逻辑规格.md`](1-产品与设计/04-消费端逻辑规格.md)（唯一逻辑依据）；实现现状 → 应用代码；两者冲突记为缺陷，不用代码反推逻辑。旧目录文档已整体移入 [`5-历史/旧版/`](5-历史/旧版/README.md)，**仅作历史，不再维护**。
-> **产品与版本**：产品名 **NanaShot**；设计风格名 **Nahida 设计风格**（风格名，不随产品改名）。当前发布版本 **0.1.0**（内部迭代 12.7.0 收口）；发布物（`NanaShot-Setup-0.1.0-x64.exe`、`NanaShot.exe`、`NanaShot-0.1.0-windows-x64-portable.zip`、`%LOCALAPPDATA%\NanaShot`）与三处版本号已于 2026-12-16 按 NanaShot/0.1.0 落地：**本地已构建并验证，待发布（未 push / 未打 tag；安装包未签名）**。内部命名（Cargo `nanashot`/`nanashot_lib`、npm `@nanashot/hdr-screenshot-standalone`、`identifier` `com.nanashot.screenshot`、单实例互斥体 `Global\NanaShot.SingleInstance`）已于 2026-12-16 统一为 NanaShot；旧设置已本地迁移。
+> **产品与版本**：产品名 **NanaShot**；设计风格名 **Nahida 设计风格**（风格名，不随产品改名）。当前发布版本 **0.1.1**（0.1.0 首个公开发布版 + 2026-12-17 补丁；内部迭代 12.7.0 收口）；发布物（`NanaShot-Setup-0.1.1-x64.exe`、`NanaShot.exe`、`NanaShot-0.1.1-windows-x64-portable.zip`、`%LOCALAPPDATA%\NanaShot`）与三处版本号已按 NanaShot/0.1.1 对齐，**已发布 GitHub Release v0.1.1（安装包未签名）**。内部命名（Cargo `nanashot`/`nanashot_lib`、npm `@nanashot/hdr-screenshot-standalone`、`identifier` `com.nanashot.screenshot`、单实例互斥体 `Global\NanaShot.SingleInstance`）已于 2026-12-16 统一为 NanaShot；旧设置已本地迁移。
 > **状态标记**：`【已实现】` 代码存在且默认生效；`【门禁】` 有自动测试/守卫守护；`【已知限制】` 仅记录或本机无法验证；`【规划】` 未实现；`【已废】` 已明确不做/已删除。未实机验证的结论一律写“待实机”，不写“完成”。
 
 ---
@@ -13,7 +13,7 @@
 **Windows 11 上的 HDR 截图工具，卖点是 HDR 全链路正确**：以 scRGB 线性 FP16 捕获（WGC → DXGI → GDI 三级降级），在 **WinRT `Windows.UI.Composition` + D3D11 原生层**上以真实亮度呈现（WebView2 只做 UI），导出 PNG（SDR）/ JXR（原始 FP16）/ TIFF（浮点 scRGB）。保存格式跟随映射档（已定稿）。
 
 - **技术栈**：Tauri 2 + Rust（Win32 / D3D11 / Direct2D / DirectWrite / WinRT Composition）+ Vue 3 + TypeScript。
-- **版本**：`0.1.0`（内部迭代 `12.7.0` 收口；`package.json` / `Cargo.toml` / `tauri.conf.json` 三处一致）。**首个公开发布版，已发布 GitHub Release `v0.1.0`（仓库 `Knot-chord/NanaShot`，2026-12-16）**。
+- **版本**：`0.1.1`（内部迭代 `12.7.0` 收口；`package.json` / `Cargo.toml` / `tauri.conf.json` 三处一致）。**首个公开发布版 0.1.0（2026-12-16）；当前补丁 0.1.1（2026-12-17），已发布 GitHub Release `v0.1.1`（仓库 `Knot-chord/NanaShot`）**。
 - **商业形态**：个人兴趣项目；发布物为单 exe NSIS 安装包 + 便携 zip（主程序 + `hkswallow.exe`）；未接入代码签名。
 - **规模（2026-12-16，HEAD `a32ed65`，`Measure-Object -Line` 口径）**：Rust 56 文件 / 50,240 行（含 `bin/hkswallow.rs` 252 行）；前端 46 个 ts/vue 文件 / 18,786 行。命令 **74 个**（定义 = 注册，集合一致）。
 - **状态**：保存格式、WinRT 呈现、hover/性能与预览交互等主线已实机验收（2026-12-16；窗口确认亮区保持、变换型边框、半透明标注光晕与预览平移/缩放等专项已确认通过）。自由形极端复杂度虚线抽搐仅记录、不适配；唤醒固定开销只记录。
@@ -25,7 +25,7 @@
 | 主屏 | 2880×1800 HDR，scale=2，SDR 白 240 nits，120Hz |
 | 副屏（TV，**当前离线**） | 1920×1080 SDR，scale=1，SDR 白 80 nits，60Hz，@(487,-1080)（主屏上方；并集原点 y=-1080）。**2026-12-15/16 双屏实测时在线，当前不计入环境** |
 | 并集 | **当前仅主屏 2880×1800**；历史双屏（副屏在线时）为 2880×2880，overlay 为单个 WebView，DPR=2，逐屏补偿由 ScreenUi 负责 |
-| 质量门禁 | `verify-all.ps1`：vue-tsc / screen-ui 15 / check-motion 8 / check-known-defects 59 / clippy `-D warnings` / cargo test **288 passed / 25 ignored** / GPU smoke 25 / build（含 exe 新鲜度）；2026-12-16 清理旧名后复验（改名前 `c93b709` 时点为 286） |
+| 质量门禁 | `verify-all.ps1`：vue-tsc / screen-ui 15 / check-motion 8 / check-known-defects 60 / clippy `-D warnings` / cargo test **289 passed / 25 ignored** / GPU smoke 25 / build（含 exe 新鲜度）；2026-12-17 修复后复验（0.1.0 旧口径 288；改名前 `c93b709` 时点为 286） |
 | 证据 | 最新（`a32ed65`）：`发布产物/验证/verify-all-20261216-cleanup.log`；应用基线批次：`D:\dsh_data\d57-evidence\verify-all.log`（半透明标注/预览交互批次：`d54-d56-evidence\verify-all.log`；窗口亮区保持/变换型边框批次：`d52-d53-evidence\verify-all.log`） |
 | 回退 | 以当前 HEAD `a32ed65` / `git revert` 为准；`logic-stable-20261215` 指向 `a4a9c72`（旧，不能作 WinRT 呈现层迁移后的回退点）；`logic-stable-20261216` 指向 `2096518`（含窗口确认亮区保持与椭圆/自由形变换型边框，不含其后的半透明光晕与预览交互修复） |
 

@@ -1512,7 +1512,7 @@ async function clearLogs() {
 
 // ---------- 日志查看（L3 merge UI 2026-10-21） ----------
 
-/** 日志目录路径（存储 tab 展示：dev=项目根 logs/；release=%APPDATA%\...\logs） */
+/** 日志目录路径（存储 tab 展示：dev=项目根 logs/；release=exe 同目录 logs/） */
 const logDirPath = ref<string>("");
 /** 今天各级日志合并视图（时间线统一，后端截尾 64KB） */
 const mergedToday = ref<string>("");

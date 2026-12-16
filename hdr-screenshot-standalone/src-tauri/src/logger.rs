@@ -57,7 +57,8 @@
 //! 8. **其余 Step 分布**：Step 5（前端桥接）在 commands/mod.rs 与前端 flog.ts；
 //!    Step 1+2/3+7 随功能剔除归档（2026-11-25）。
 //!
-//! 文件化：`%APPDATA%\com.nanashot.screenshot\logs\nahida-YYYY-MM-DD.log`
+//! 文件化：dev 写项目根 `logs/`；release 写 exe 同目录 `logs/`
+//! （安装版即 `%LOCALAPPDATA%\NanaShot\logs`，便携版即解压目录 `logs`）
 //! 按天滚动 append——release 无控制台时的问题现场（「点击设置没效果→全功能
 //! 失效→强杀→无法启动」这类跨链路故障）必须有时间线证据才能定位，stdout
 //! 单路不可观测。行前缀 `[YYYY-MM-DD HH:MM:SS.mmm +Nms tTID LEVEL]`。
@@ -284,7 +285,7 @@ static CRIT_PENDING: AtomicU64 = AtomicU64::new(0);
 static CRIT_FULL_DROPS: AtomicU64 = AtomicU64::new(0);
 
 /// 自定义日志目录覆盖（Feature D·2026-10-27）：None = 默认（dev 项目根 logs/
-/// ·release %APPDATA%\\com.nanashot.screenshot\\logs）；Some = 用户在设置里
+/// ·release exe 同目录 logs/）；Some = 用户在设置里
 /// 指定的目录。`logs_dir()` 每次取路径时优先读此值——因而所有消费点（按级
 /// 写文件 / merge_logs / clear_logs / logs_dir_path UI）自动跟随。
 static LOG_DIR_OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -304,9 +305,10 @@ pub fn set_log_dir_override(p: Option<PathBuf>) {
 
 /// 日志目录：dev 构建写项目内 `logs/`（`CARGO_MANIFEST_DIR` 编译期注入，
 /// 零运行时依赖）——开发迭代与正式二进制证据文件隔离，正式取证不混 dev
-/// 噪声（2026-09-29 分环境裁定）；release 写
-/// `%APPDATA%\com.nanashot.screenshot\logs`。解析失败降级仅 stdout
-/// （可观测降级——日志路径不通不阻塞、不 panic）。
+/// 噪声（2026-09-29 分环境裁定）。
+/// release 写 **exe 同目录 `logs/`**（2026-12-17 用户裁定：默认不污染 AppData，
+/// 安装版日志随 `%LOCALAPPDATA%\NanaShot` 卸载一起删除；便携版写解压目录）。
+/// 解析失败降级仅 stdout（可观测降级——日志路径不通不阻塞、不 panic）。
 fn logs_dir() -> Option<PathBuf> {
     // 自定义目录优先（Feature D）：设置里选过日志目录即用它，否则走分环境默认。
     if let Some(p) = LOG_DIR_OVERRIDE.lock().unwrap().clone() {
@@ -319,16 +321,8 @@ fn logs_dir() -> Option<PathBuf> {
         let base = manifest.parent()?.join("logs");
         return Some(base);
     }
-    let base = std::env::var("APPDATA").ok().or_else(|| {
-        std::env::var("USERPROFILE")
-            .ok()
-            .map(|p| format!("{p}\\AppData\\Roaming"))
-    })?;
-    Some(
-        PathBuf::from(base)
-            .join("com.nanashot.screenshot")
-            .join("logs"),
-    )
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.parent()?.join("logs"))
 }
 
 /// 日志目录路径公开版（commands::logs_dir_path 用·2026-10-21 L3 UI）。

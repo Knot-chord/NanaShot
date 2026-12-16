@@ -10,7 +10,7 @@
 > | 【上游】 | Tauri / Microsoft WebView2 官方文档或上游源码；链接在句内 |
 > | 【待确认】 | 没有证据，先别当结论用 |
 >
-> **基线**：当前仓库 `baseline/p4 @ a32ed65`（逻辑主线 `refactor/logic @ c93b709`；2026-12-16）。**发布版本**：NanaShot **0.1.0**（首个公开发布版；内部迭代 12.7.0 收口；本地已构建并验证，待发布：未 push / 未打 tag，安装包未签名）。**0.1.0 改名已于 2026-12-16 落地**：`productName = "NanaShot"`、`version = "0.1.0"`、主 bin 名 `NanaShot`（`NanaShot.exe`）。**旧内部标识清理亦于 2026-12-16 落地**：Cargo 包/库 `nanashot` / `nanashot_lib`、npm 包 `@nanashot/hdr-screenshot-standalone`（根 `nanashot-code`）、`identifier = "com.nanashot.screenshot"`、单实例互斥体 `Global\NanaShot.SingleInstance`；设置/日志/WebView2 目录随 identifier 变更（本机旧设置已本地复制迁移，旧目录保留，见 §2.1/§4.3）。**代码值的原文以实际文件为准**。
+> **基线**：当前仓库 `baseline/p4`（逻辑主线 `refactor/logic @ c93b709`；2026-12-17 修复提交）。**发布版本**：NanaShot **0.1.1**（0.1.0 首个公开发布版 + 2026-12-17 补丁；内部迭代 12.7.0 收口；已发布 GitHub Release `v0.1.1`，安装包未签名）。**0.1.0 改名已于 2026-12-16 落地**：`productName = "NanaShot"`、`version = "0.1.1"`、主 bin 名 `NanaShot`（`NanaShot.exe`）。**旧内部标识清理亦于 2026-12-16 落地**：Cargo 包/库 `nanashot` / `nanashot_lib`、npm 包 `@nanashot/hdr-screenshot-standalone`（根 `nanashot-code`）、`identifier = "com.nanashot.screenshot"`、单实例互斥体 `Global\NanaShot.SingleInstance`；设置/日志/WebView2 目录随 identifier 变更（本机旧设置已本地复制迁移，旧目录保留，见 §2.1/§4.3）。**代码值的原文以实际文件为准**。
 
 ---
 
@@ -71,7 +71,7 @@ Tauri 2 Runtime（Rust 主线程）             WebView2（Chromium）          
 |---|---|---|---|
 | `productName` | `Nahida-nana Screenshot`（历史名称）→ **`NanaShot`**（已落地） | 安装程序产品名、开始菜单/桌面快捷方式、`%LOCALAPPDATA%\<productName>` 默认安装目录、卸载注册表项 `Uninstall\<productName>`、NSIS 的 `${PRODUCTNAME}` | 改名会改变安装目录与卸载注册表项名（`uninstall.exe` 与升级识别依赖 `Uninstall\${PRODUCTNAME}` 和 `Software\<manufacturer>\<productName>`，见 §3.3）；安装包/zip 的资产文件名由脚本另行改。主 exe 名来自 Cargo bin（改名前 `nahida-nana-screenshot.exe` → 现 `NanaShot.exe`），不是 `productName` 自动变。 |
 | `version` | `12.7.0` → **`0.1.0`** | NSIS 的 `DisplayVersion`/文件名、exe 版本资源；`tauri.conf.json` 为字面量（不是 `../package.json`） | 与 `Cargo.toml`、`package.json` 必须三处一致（`check-version.ps1`）；NSIS 文件名是 `{productName}_{version}_x64-setup.exe`。 |
-| `identifier` | 旧值（历史名称）→ **`com.nanashot.screenshot`**（2026-12-16 清理落地） | `%APPDATA%\<id>\settings.json`（[02](../1-产品与设计/02-功能规格.md) §八、`core/config.rs`）；WebView2 数据目录 `%LOCALAPPDATA%\<id>`（§4.3）；NSIS 卸载“删除应用数据”删 `%APPDATA%\<id>` 与 `%LOCALAPPDATA%\<id>`；Tauri 插件/路径 API 的 app 目录 | 已改过一次：本机旧设置已复制迁移到新目录，旧目录保留；WebView2 数据目录换新（缓存/标注样式不迁移）。**再改** = 设置/日志/缓存再次“搬走”，旧数据不再被读，必须迁移。 |
+| `identifier` | 旧值（历史名称）→ **`com.nanashot.screenshot`**（2026-12-16 清理落地） | `%APPDATA%\<id>\settings.json`（[02](../1-产品与设计/02-功能规格.md) §八、`core/config.rs`）；WebView2 数据目录 `%LOCALAPPDATA%\<id>`（§4.3）；NSIS 卸载“删除应用数据”删 `%APPDATA%\<id>` 与 `%LOCALAPPDATA%\<id>`；Tauri 插件/路径 API 的 app 目录 | 已改过一次：本机旧设置已复制迁移到新目录，旧目录保留；WebView2 数据目录换新（缓存/标注样式不迁移）。**再改** = 设置/缓存再次“搬走”，旧数据不再被读，必须迁移。日志自 2026-12-17 起默认放软件目录 `logs\`（见 §4.3）。 |
 | `build.beforeDevCommand` | `node scripts/dev-vite.mjs` | `tauri dev` 启动前端前执行；脚本做 1420 端口自清理后起 Vite（§3.1） | 改成别的启动器前先保留“端口清理 + 只杀 vite”的语义，否则残留 vite 会让 `pnpm dev` 失败。 |
 | `build.devUrl` | `http://127.0.0.1:1420` | dev 构建窗口的初始 URL（`startup/page.rs::initial_url` 读 `cfg.build.dev_url`） | 必须与 `vite.config.ts` 的 `server.host/port` 一致；不要改回 `localhost`。 |
 | `build.beforeBuildCommand` | `vue-tsc --noEmit && node node_modules/vite/bin/vite.js build` | `tauri build` 在打包前执行（等价于 `pnpm build`） | `release-build.ps1` 已先跑过一次 `pnpm build`；`tauri build` 会再跑一遍（脚本注释“属预期”），构建耗时会多一轮。 |
@@ -177,7 +177,7 @@ Tauri 在 `setup` 之前就按配置创建窗口（`create` 默认 true），所
 | 2 | `cargo build --release --features custom-protocol` | 编 lib + 两个 bin（主程序 + `hkswallow`）。**必须**带 feature（下条）。`release-build.ps1` 设 `CARGO_INCREMENTAL=0`。 |
 | 3 | 复制 sidecar | `copy target/release/hkswallow.exe → src-tauri/binaries/hkswallow-x86_64-pc-windows-msvc.exe`，脚本还校验两份 SHA256 相同。缺了它 `tauri build` 会在 externalBin 处失败/产物缺 sidecar。 |
 | 4 | `pnpm exec tauri build --bundles nsis --features custom-protocol` | 重新跑 `beforeBuildCommand`（vue-tsc+vite）与 cargo（预期），再用 NSIS 打包；输出 `src-tauri/target/release/bundle/nsis/{productName}_{version}_x64-setup.exe`。**必须显式带 `--features custom-protocol`**：Tauri CLI 2.13.0 不会自动启用本仓库 Cargo.toml 的自定义 feature；漏传会以 default 重编并覆盖 `target/release/NanaShot.exe`，安装包内 exe 回退 devUrl。 |
-| 5 | 组装发布产物 | 安装包复制到 `<OutRoot>/NanaShot-Setup-0.1.0-x64.exe`；`<OutRoot>/编译产物/` 平铺两 exe + LICENSE + 字体许可 + README/CHANGELOG/limitations + SHA256SUMS + manifest + `NanaShot-0.1.0-windows-x64-portable.zip`。 |
+| 5 | 组装发布产物 | 安装包复制到 `<OutRoot>/NanaShot-Setup-0.1.1-x64.exe`；`<OutRoot>/编译产物/` 平铺两 exe + LICENSE + 字体许可 + README/CHANGELOG/limitations + SHA256SUMS + manifest + `NanaShot-0.1.1-windows-x64-portable.zip`。 |
 
 **为什么必须 `custom-protocol`（两条独立链路，缺一不可）：**
 
@@ -193,26 +193,26 @@ Tauri 在 `setup` 之前就按配置创建窗口（`create` 默认 true），所
 - 安装目录：`$LOCALAPPDATA\${PRODUCTNAME}`（currentUser；改名前 `%LOCALAPPDATA%\Nahida-nana Screenshot` → 现 `%LOCALAPPDATA%\NanaShot`）。安装内容（0.1.0 silent 安装实测）：主 exe（`MAINBINARYNAME.exe`，来自 Cargo bin；现 `NanaShot.exe`）、`hkswallow.exe`（externalBin，去三元组后缀）、字体许可（落盘为 `_up_\src\asset\fontes\HarmonyOS Sans\LICENSE-update.txt`；便携目录里另叫 `LICENSE-HarmonyOS-Sans.txt`）、`uninstall.exe`。
 - 注册表：`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<productName>`（DisplayName/DisplayVersion/InstallLocation/UninstallString/EstimatedSize…）、`Software\<manufacturer>\<productName>`（安装目录/安装器语言）。开始菜单/桌面快捷方式指向 `${MAINBINARYNAME}.exe`。
 - 升级：`/UPDATE` 模式跳过 WebView2 段；安装器读旧 `InstallLocation` 保留原目录；`MainBinaryName` 不同会删除旧 exe（改名后跨“旧名→NanaShot”的升级路径需要验证【待确认】）。
-- 卸载：删除主 exe、sidecar、资源、`uninstall.exe`、安装目录、快捷方式、卸载注册表；**若用户在卸载器勾选“删除应用数据”**，还删除 `%APPDATA%\<identifier>` 与 `%LOCALAPPDATA%\<identifier>`（= 设置 + 日志 + WebView2 数据）。静默/被动模式默认不勾；`/DELETEAPPDATA` 可强制勾选。卸载器默认的 `Delete app data` 复选框是交互式的。
+- 卸载：删除主 exe、sidecar、资源、`uninstall.exe`、安装目录（含 `logs\` 日志）、快捷方式、卸载注册表；**若用户在卸载器勾选“删除应用数据”**，还删除 `%APPDATA%\<identifier>`（= 设置）与 `%LOCALAPPDATA%\<identifier>`（= WebView2 数据 / localStorage 标注样式）。静默/被动模式默认不勾；`/DELETEAPPDATA` 可强制勾选。卸载器默认的 `Delete app data` 复选框是交互式的。2026-12-17 起日志改放软件目录，普通卸载即随安装目录删除，不用再靠卸载器清 AppData。
 - 语言：`SimpChinese`/`English`；语言选择器默认不显示（`displayLanguageSelector` 默认 false）。
-- 本地 silent 安装/卸载已实测：0.1.0（`NanaShot-Setup-0.1.0-x64.exe`）默认安装到 `%LOCALAPPDATA%\NanaShot`，安装 `NanaShot.exe`、`hkswallow.exe`、`uninstall.exe` 与字体许可；启动/单实例（第二个实例自动退出）与 `uninstall.exe /S` 卸载后目录、快捷方式、HKCU 卸载项清除均已验证（2026-12-16；[19](19-发布状态与已知限制.md)）。旧名 12.7.0 构建亦有历史实测；跨“旧名→NanaShot”的升级路径未实测【待确认】。
+- 本地 silent 安装/卸载已实测：0.1.1（`NanaShot-Setup-0.1.1-x64.exe`）默认安装到 `%LOCALAPPDATA%\NanaShot`，安装 `NanaShot.exe`、`hkswallow.exe`、`uninstall.exe` 与字体许可；运行会在安装目录生成 `logs/`；`uninstall.exe /S` 后安装目录（含 `logs/`，由 `nsis-hooks.nsh` 的 `NSIS_HOOK_PREUNINSTALL` 清掉）删除，设置与旧 AppData 日志保留（2026-12-17；[19](19-发布状态与已知限制.md)）。0.1.0 的启动/单实例/卸载路径此前已验证（2026-12-16）。旧名 12.7.0 构建亦有历史实测；跨“旧名→NanaShot”的升级路径未实测【待确认】。
 
 **发布脚本与 CI 的 exact 命令**（`scripts/release-build.ps1`、根 `.github/workflows/release.yml`）：
 
 - 本地：`pwsh -File hdr-screenshot-standalone/scripts/release-build.ps1`（完整）或 `-SkipBuild`（复用 `target/release` 与已存在安装包，只组装）；可选 `-OutRoot`。顺序：`check-version.ps1` → 发布配置校验（`bundle.active`/`nsis`/`externalBin`）→ 工具检查 → `pnpm run build` → `cargo build --release --features custom-protocol` → 复制 sidecar → `pnpm exec tauri build --bundles nsis --features custom-protocol` → 指纹断言（`bin-NanaShot` features 含 `custom-protocol`）→ 校验文件 → 组装 `编译产物\` → SHA256SUMS（4 个发布文件）→ portable zip（两 exe + LICENSE + 字体许可 + SHA256SUMS，不含文档/manifest）→ manifest → 安装包重命名放顶层。
 - CI（`release.yml`）：`pnpm install --frozen-lockfile` → `check-version.ps1` → `pnpm --filter @nanashot/hdr-screenshot-standalone run build` → `cargo build --release --features custom-protocol --manifest-path ...` → 复制 sidecar → `pnpm exec tauri build --bundles nsis --features custom-protocol` → 指纹断言（`bin-NanaShot` features 含 `custom-protocol`）→ 在 CI runner 内临时目录 `dist-release` 组装上传资产（安装包 + portable zip + LICENSE + SHA256SUMS；**不是本地发布产物布局**，本地为 `发布产物/` 顶层安装包 + `发布产物/编译产物/`）→ 创建 draft Release。workflow 的路径/资产名已同步为 `NanaShot-Setup-*`、`NanaShot-<版本>-windows-x64-portable.zip`、`NanaShot.exe`；npm 包名已统一为 `@nanashot/hdr-screenshot-standalone`。
 
-**发布物名（0.1.0，已落地）**
+**发布物名（0.1.1）**
 
 | 项 | 值 |
 |---|---|
-| 安装包（顶层 release asset） | `NanaShot-Setup-0.1.0-x64.exe` |
+| 安装包（顶层 release asset） | `NanaShot-Setup-0.1.1-x64.exe` |
 | 主 exe | `NanaShot.exe` |
-| 便携包 | `NanaShot-0.1.0-windows-x64-portable.zip` |
+| 便携包 | `NanaShot-0.1.1-windows-x64-portable.zip` |
 | 安装目录 | `%LOCALAPPDATA%\NanaShot` |
 | sidecar | `hkswallow.exe`（同目录，名字不变）。**干净 checkout/CI 首次 cargo 前需放空占位**（`binaries/` 被 gitignore，tauri-build 只校验路径存在），构建出真实 `hkswallow.exe` 后覆盖；`tauri dev` 也需占位。 |
 
-> 0.1.0 已本地构建并验证，待发布（未 push / 未打 tag；2026-12-16；用户可见字符串、`index.html`、脚本、workflow 均已同步为 NanaShot）。实测注意：`tauri build` 会把**打进安装包**的主 exe 打上 bundle type 标记（`BUNDLE_TYPE_VAR_NSS`），而 `target/release/NanaShot.exe` 与 `编译产物/NanaShot.exe`（便携）为未标记版本（`BUNDLE_TYPE_VAR_UNK`）；两者同次构建、仅该 3 字节不同，哈希不直接相等（Tauri 上游行为）。`hkswallow.exe` 安装目录/编译产物/zip 哈希一致。
+> 0.1.1 已本地构建并验证、已发布 GitHub Release `v0.1.1`（2026-12-17；用户可见字符串、`index.html`、脚本、workflow 均已同步为 NanaShot）；0.1.0 为首个公开发布版（2026-12-16）。实测注意：`tauri build` 会把**打进安装包**的主 exe 打上 bundle type 标记（`BUNDLE_TYPE_VAR_NSS`），而 `target/release/NanaShot.exe` 与 `编译产物/NanaShot.exe`（便携）为未标记版本（`BUNDLE_TYPE_VAR_UNK`）；两者同次构建、仅该 3 字节不同，哈希不直接相等（Tauri 上游行为）。`hkswallow.exe` 安装目录/编译产物/zip 哈希一致。
 
 ---
 
@@ -262,10 +262,10 @@ Get-ItemProperty 'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-429
 | 路径 | 内容 | 谁管 |
 |---|---|---|
 | `%APPDATA%\com.nanashot.screenshot\settings.json` | 应用设置（`core/config.rs`） | 应用（serde_json）；卸载器“删除应用数据”删 `%APPDATA%\<identifier>` |
-| `%APPDATA%\com.nanashot.screenshot\logs\`（release） | 应用日志（error/warn/info/debug 子目录） | `logger.rs`；dev 用项目根 `logs/` |
+| `<软件目录>\logs\`（release） | 应用日志（error/warn/info/debug 子目录）。安装版为 `%LOCALAPPDATA%\NanaShot\logs\`；便携版为 exe 同目录 `logs\` | `logger.rs`；dev 用项目根 `logs/`；用户自定义 `log_dir` 覆盖；普通卸载删除安装目录时一并删除安装版日志 |
 | `%LOCALAPPDATA%\com.nanashot.screenshot\`（`EBWebView\` 子目录由 WebView2 建） | WebView2 用户数据目录（UDF）：缓存、Code Cache、GPU Cache、Cookie/localStorage/IndexedDB、网络状态等 | Tauri 2 在 Windows **强制**把 `data_directory` 设为 `app_local_data_dir()`（`crates/tauri/src/manager/webview.rs`：`if data_directory.is_none() { app_local_data_dir() }`，【上游源码】）；wry 传给 WebView2。本项目未配置 `dataDirectory`。 |
 
-- **旧内部标识目录（2026-12-16 清理前）**：`%APPDATA%\<旧 identifier>`（设置/日志）与 `%LOCALAPPDATA%\<旧 identifier>`（WebView2）不再被读写；本机设置已复制到新目录，旧目录保留（可手动删除）。WebView2 缓存与 localStorage 标注样式不迁移。
+- **旧内部标识目录（2026-12-16 清理前）**：`%APPDATA%\<旧 identifier>`（设置/历史日志）与 `%LOCALAPPDATA%\<旧 identifier>`（WebView2）不再被读写；本机设置已复制到新目录，旧目录保留（可手动删除）。WebView2 缓存与 localStorage 标注样式不迁移。
 - **localStorage 里有本应用的数据**：标注样式（`anno.*` 与 `ANNO_STYLE_KEY`，`src/windows/annotate/model.ts`）和 `NLS_PLAN_LOG`（`OverlayWindow.vue`）。**清 WebView2 数据目录会连标注样式一起清掉**（它们不在 `settings.json` 里）；清 `settings.json` 不影响它们。
 - **两个窗口共享一个 UDF**：同 identifier、未设 `dataDirectory`、`additionalBrowserArgs` 相同 → 同一个 `CoreWebView2Environment`。Tauri 文档明确“参数不同的 WebView 必须用不同 data directory”；若只改其中一个窗口的参数，第二个窗口的环境创建会失败（历史表现：设置窗打不开、建环境错误被吞，[16](16-Windows平台经验.md) §一.4）。
 - **无痕**：`incognito` 未配置（默认 false）；本应用**不是**无痕模式，缓存/localStorage 跨会话保留。不要把 `incognito: true` 当作“清缓存”方案去加：它涉及 wry 的 InPrivate 配置与 UDF 语义，且会让标注样式每次重启丢失【待确认/不建议】。
@@ -469,7 +469,8 @@ $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
 | `src/windows/OverlayWindow.vue` | `onWinWheelCapture`（挡浏览器级 zoom）、中键默认行为抑制、`NLS_PLAN_LOG`、`onMounted` 首航打点、事件注册。 |
 | `src/windows/SettingsWindow.vue` | `setFocus`/`isVisible`/`startResizeDragging`、30s 心跳 `settings_page_ready`、prewarm 处理；设置页异步分包。 |
 | `vite.config.ts` / `scripts/dev-vite.mjs` | dev 服务器、host/port、watcher ignore、HMR 浮层关闭、依赖预构建、端口清理。 |
-| `scripts/release-build.ps1` / `.github/workflows/release.yml` | §3.2 的构建/打包/资产命名（0.1.0 已按 NanaShot 命名同步）。 |
+| `scripts/release-build.ps1` / `.github/workflows/release.yml` | §3.2 的构建/打包/资产命名（0.1.0 起按 NanaShot 命名，0.1.1 同步）。 |
+| `src-tauri/nsis-hooks.nsh` | `bundle.windows.nsis.installerHooks`：普通卸载时 `RMDir /r "$INSTDIR\logs"`（release 日志与安装目录一起清掉；用户自定义 log_dir 不动）。 |
 | `src-tauri/src/hotkey_win.rs` | 不是 Tauri 插件：`RegisterHotKey` + 消息窗；`hkswallow.exe` 定位与拉起（`current_exe` 同级）。 |
 | `index.html` | `<title>NanaShot</title>`（0.1.0 已同步；不影响窗口壳标题，但影响 DevTools/页面标题）。 |
 

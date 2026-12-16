@@ -622,17 +622,14 @@ fn build_and_write(job: &Job, name: &str, frame: &CapturedFrame) -> Result<(usiz
     let (x, y) = (job.mon.x, job.mon.y);
     let (w, h) = (job.mon.width, job.mon.height);
     let t_build = Instant::now();
-    // D31/D32：F = 设置优先 → 映射档绑定（连拍无用户 M：默认档由 L2 给出，
-    // HDR 内容→全映射（只 PNG）、SDR 内容→全不映射（域判定））。域判定底图按
-    // 该默认 M 档映射（与 build_gated_from_raw 的 PNG base_kind 同源）。
+    // 快速截屏（连拍）没有用户手动映射档 M：统一按「全不映射 + 最终域判定」处理——
+    // HDR 域且勾选了 HDR 容器时输出勾选的 HDR 容器 + PNG；SDR 域只 PNG。
+    // PNG 自身仍由 build_gated_from_raw 按默认色调映射生成，不受这里影响。
+    // （旧实现 HDR 内容→全映射→只 PNG，导致快速截屏永远没有 HDR 格式。）
     let containers = crate::core::display::SaveFormats::from(job.cfg.hdr_formats);
     let (kind, _) =
         save::gated_kind_core(&frame.data, x, y, w, h, &job.exes, Some(&job.cfg), false);
-    let mapping_tier = if kind == crate::core::hdr::tonemap::FrameKind::Hdr {
-        crate::core::display::MapMode::All
-    } else {
-        crate::core::display::MapMode::None
-    };
+    let mapping_tier = crate::core::display::MapMode::None;
     let domain = if containers.has_hdr_container()
         && mapping_tier != crate::core::display::MapMode::All
     {
@@ -640,11 +637,7 @@ fn build_and_write(job: &Job, name: &str, frame: &CapturedFrame) -> Result<(usiz
     } else {
         None
     };
-    let formats = crate::core::display::plan_formats(
-        containers,
-        mapping_tier,
-        domain.unwrap_or(crate::core::display::FinalDomain::Sdr),
-    );
+    let formats = burst_formats_for(containers, mapping_tier, domain);
     crate::nlog_debug!(
         "[burst-worker] F：映射档={:?} 设置(png={} jxr={} tiff={}) × 最终域={:?} → 输出(png={} jxr={} tiff={})",
         mapping_tier,
@@ -696,6 +689,21 @@ fn build_and_write(job: &Job, name: &str, frame: &CapturedFrame) -> Result<(usiz
     }
     let io_us = t_io.elapsed().as_micros() as u64;
     Ok((n, build_us, io_us))
+}
+
+/// 快速截屏（连拍）的导出格式结论：与普通保存共用 `display::plan_formats` 唯一决策源。
+/// 连拍没有手动 M 档，调用方传入 `MapMode::None` + 最终域判定结果：
+/// HDR 域且勾选 HDR 容器 → HDR 容器 + PNG；SDR 域或未勾 HDR 容器 → 仅 PNG。
+fn burst_formats_for(
+    containers: crate::core::display::SaveFormats,
+    mapping_tier: crate::core::display::MapMode,
+    domain: Option<crate::core::display::FinalDomain>,
+) -> crate::core::display::SaveFormats {
+    crate::core::display::plan_formats(
+        containers,
+        mapping_tier,
+        domain.unwrap_or(crate::core::display::FinalDomain::Sdr),
+    )
 }
 
 /// 绝对兜底：无视 gate_outputs 恒写目标目录，流式无压缩 TIFF（模式段=连拍兜底）。
@@ -802,8 +810,8 @@ mod tests {
     }
 
     /// 槽索引不重复：并发占满拿到的索引恰为 0..N 的排列（CAS 无重）。
-    #[test]
-    fn pool_indices_unique_under_contention() {
+#[test]
+fn pool_indices_unique_under_contention() {
         let pool = Arc::new(BurstPool::new());
         let mut handles = Vec::new();
         for _ in 0..BURST_POOL_SLOTS {
@@ -825,4 +833,25 @@ mod tests {
         // 越界值归 Dormant（防御）
         assert_eq!(BurstState::from_u8(99), BurstState::Dormant);
     }
+}
+
+#[test]
+fn burst_hdr_content_keeps_selected_hdr_containers() {
+    use crate::core::display::{FinalDomain, MapMode, SaveFormats};
+    let all = SaveFormats { png: true, jxr: true, tiff: true };
+    // HDR 内容 + 最终域 HDR → 全不映射语义，勾选的 HDR 容器 + PNG 全部保留。
+    assert_eq!(
+        burst_formats_for(all, MapMode::None, Some(FinalDomain::Hdr)),
+        all
+    );
+    // SDR 域（或未勾 HDR 容器）→ 仅 PNG，不凭空产出 HDR 文件。
+    let png_only = SaveFormats { png: true, jxr: false, tiff: false };
+    assert_eq!(
+        burst_formats_for(all, MapMode::None, Some(FinalDomain::Sdr)),
+        png_only
+    );
+    assert_eq!(
+        burst_formats_for(png_only, MapMode::None, Some(FinalDomain::Hdr)),
+        png_only
+    );
 }

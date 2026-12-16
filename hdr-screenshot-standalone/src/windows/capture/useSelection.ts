@@ -565,10 +565,12 @@ export function useSelection(ctx: UseSelectionCtx) {
       return;
     }
     if (e.button !== 0) return;
-    // 顶部功能条（按钮区/形状下拉）上的按下 = UI 意图，不是"点屏幕"：不得触发
-    // 窗口确认/全屏截取/框选起点（按钮自身 click 才是真实语义）
+    // UI 浮层（顶栏/标注工具栏/子工具条/样式面板/提示条/按钮输入）上的按下 = UI 意图，
+    // 不是"点屏幕"：不得触发窗口确认/全屏截取/框选起点；完成态更不得把 pointer 捕获到
+    // 根节点，否则 pointerup 落到 root、按钮 click 永远不触发（保存/复制失效的根因）。
+    // 复用中键平移的同一组 UI 选择器，覆盖所有 .nahida-surface 浮层及其按钮。
     const tgt = e.target instanceof Element ? e.target : null;
-    if (tgt?.closest(".bar, .dd-menu")) return;
+    if (tgt?.closest(MIDDLE_PAN_BLOCK_SELECTOR)) return;
     if (confirmed.value) {
       // 完成态空白区拖拽 = 平移视图（2026-09-17：超高图高度裁切必须可导航；图上
       // 拖拽 = 标注绘制/移动，互斥由 target 判定——result-wrap 内含成品图与

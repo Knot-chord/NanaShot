@@ -1222,7 +1222,7 @@ pub fn settings_data_ready(app: tauri::AppHandle) {
 }
 
 /// 日志目录路径（存储 tab 日志卡展示）：dev = 项目根 logs/；release =
-/// %APPDATA%\com.nanashot.screenshot\logs。
+/// exe 同目录 logs/（安装版 %LOCALAPPDATA%\NanaShot\logs）。
 #[tauri::command]
 pub fn logs_dir_path() -> Result<String, String> {
     crate::logger::logs_dir_path_pub()

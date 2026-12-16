@@ -5,10 +5,10 @@
 ![Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078D6?style=flat-square)
 ![HDR](https://img.shields.io/badge/HDR-scRGB%20FP16-0f9d58?style=flat-square)
 ![Tauri 2 + Vue 3](https://img.shields.io/badge/Tauri%202%20%2B%20Vue%203-2f7d74?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.1.0-blue?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.1.1-blue?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)
 
-> **0.1.0** · 首个公开发布版 · 已发布 GitHub Release `v0.1.0`（2026-12-16） · 安装包**未代码签名** · 完整边界见 [`limitations.md`](limitations.md)
+> **0.1.1** · 补丁版（修复完成态标注工具栏点击、快速截屏 HDR 格式与日志位置） · GitHub Release `v0.1.1`（2026-12-17） · 安装包**未代码签名** · 完整边界见 [`limitations.md`](limitations.md)
 
 ## 为什么做它
 
@@ -35,7 +35,7 @@
 | 分组 | 能力 |
 |---|---|
 | 普通截屏 | **区域**（矩形 / 圆形 / 任意形状；`Shift` 锁正方形、正圆、45°）、**窗口**（悬停亮区 + 边框 / 标题，被遮挡也能截）、**全屏**（落点屏）；WGC → DXGI → GDI 三级降级；黑帧拦截 |
-| 快速截屏 | 连拍热键 `Shift+F2`：每按一次抓焦点屏整屏、连按连抓；不打开截图面板、不打断游戏 / 视频；抓帧与编码解耦；右上角 Toast 显示已存 / 保底 / 丢弃 / 失败；保存语义复用普通截屏管线 |
+| 快速截屏 | 连拍热键 `Shift+F2`：每按一次抓焦点屏整屏、连按连抓；不打开截图面板、不打断游戏 / 视频；抓帧与编码解耦；右上角 Toast 显示已存 / 保底 / 丢弃 / 失败；保存语义复用普通截屏管线；HDR 画面按设置同时保留 JXR / TIFF 原件 + PNG（SDR 内容只出 PNG） |
 | HDR 与导出 | 16-bit scRGB 捕获；WinRT Composition + D3D11 原生呈现；HDR / SDR 预览；映射档：全映射 / 全不映射 / 部分映射；PNG（8 / 16 bit）、JXR（f16）、TIFF（f32 / f16）；保存与复制同源 |
 | 标注与预览 | 9 种标注：矩形、椭圆、箭头、直线、画笔、橡皮擦、文字、高亮、马赛克；撤销 / 重做；样式面板；取色器；滚轮缩放、中键平移、双击复位；橡皮擦滚轮调大小 |
 | 多屏与窗口 | 落点屏 = 唤醒时光标所在屏；HDR + SDR 混合拓扑逐屏映射拼接；逐屏 DPI 补偿；DWM 圆角与遮挡适配 |
@@ -49,10 +49,10 @@
 
 ### 1. 安装 / 解压
 
-- **安装版**：`NanaShot-Setup-0.1.0-x64.exe`（推荐）——单 exe NSIS，装到 `%LOCALAPPDATA%\NanaShot`，含 `NanaShot.exe` + `hkswallow.exe` + `uninstall.exe`，无需管理员。
-- **便携版**：`NanaShot-0.1.0-windows-x64-portable.zip`——解压后运行 `NanaShot.exe`；**两个 exe 必须同目录**。
+- **安装版**：`NanaShot-Setup-0.1.1-x64.exe`（推荐）——单 exe NSIS，装到 `%LOCALAPPDATA%\NanaShot`，含 `NanaShot.exe` + `hkswallow.exe` + `uninstall.exe`，无需管理员。
+- **便携版**：`NanaShot-0.1.1-windows-x64-portable.zip`——解压后运行 `NanaShot.exe`；**两个 exe 必须同目录**。
 - **要求**：Windows 11；HDR 截图需系统「使用 HDR」开启；WebView2 Runtime（Windows 11 自带，缺失时安装器会联网安装）。
-- **未签名**：首次运行可能弹 SmartScreen「未知发布者」→「更多信息」→「仍要运行」；可用 Release 的 `SHA256SUMS.txt` 校验；被标记拦住时先 `Unblock-File .\NanaShot-Setup-0.1.0-x64.exe`。
+- **未签名**：首次运行可能弹 SmartScreen「未知发布者」→「更多信息」→「仍要运行」；可用 Release 的 `SHA256SUMS.txt` 校验；被标记拦住时先 `Unblock-File .\NanaShot-Setup-0.1.1-x64.exe`。
 
 ### 2. 装完先验两件事
 
@@ -110,7 +110,7 @@
 *设置页代表界面：截图 / 处理（含 SDR 参考预览）/ 保存；另有系统页（强制退出与日志）。完整字段见 [`02-功能规格`](docs/1-产品与设计/02-功能规格.md)。*
 
 - **设置**：`%APPDATA%\com.nanashot.screenshot\settings.json`
-- **日志（release）**：`%APPDATA%\com.nanashot.screenshot\logs\`（开发时在项目根 `logs/`）
+- **日志**：安装版在安装目录 `logs\`（默认 `%LOCALAPPDATA%\NanaShot\logs\`），便携版在 `NanaShot.exe` 同目录 `logs\`；开发时在项目根 `logs/`（均可在设置改目录）。普通卸载安装目录会一起删除日志（设置仍留在 `%APPDATA%\com.nanashot.screenshot\settings.json`，WebView2 数据在 `%LOCALAPPDATA%\com.nanashot.screenshot\`）。
 - **WebView2 缓存 / 标注样式**：`%LOCALAPPDATA%\com.nanashot.screenshot\`（标注样式在 localStorage）
 - **默认保存目录 / 安装目录**：`%USERPROFILE%\Pictures\Screenshots`（可在设置改）/ `%LOCALAPPDATA%\NanaShot`
 
@@ -142,7 +142,7 @@ WGC 抓帧(FP16 scRGB) → WinRT Composition 四层视觉栈(压暗 / 虚化 / �
 
 ## 遇到问题怎么查
 
-1. **先看日志**：设置 →「系统」→ 打开日志目录 / 合并日志 / 清空日志；release 日志在 `%APPDATA%\com.nanashot.screenshot\logs\`，按 error / warn / info / debug 分级，自动轮转保留。
+1. **先看日志**：设置 →「系统」→ 打开日志目录 / 合并日志 / 清空日志；release 日志在软件目录的 `logs\`（安装版 `%LOCALAPPDATA%\NanaShot\logs\`，便携版 exe 同目录），按 error / warn / info / debug 分级，自动轮转保留。
 2. **再对设置**：保存格式勾选（JXR / TIFF 都未勾时只出 PNG）、映射档、色调映射、应用黑白名单、保存目录与文件名模板是否符合预期；改设置即时生效。
 3. **按症状查文档**：日志与设置窗行为见 [`13-设置日志与可观测性`](docs/3-子系统/13-设置日志与可观测性.md)；按“症状 → 根因 → 对策”检索见 [`17-工程方法论与踩坑索引`](docs/4-工程与经验/17-工程方法论与踩坑索引.md)；WebView2 / 启动问题见 [`20-Tauri与WebView2`](docs/4-工程与经验/20-Tauri与WebView2.md)。
 

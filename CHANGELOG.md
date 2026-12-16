@@ -4,6 +4,26 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.1 — 修复完成态工具栏点击与快速截屏 HDR 格式（2026-12-17）
+
+> **状态**：本地构建并验证；GitHub Release `v0.1.1`（安装包未代码签名）。
+
+### 修复
+
+- **完成态标注工具栏按钮点击失效（保存/复制等点不动）**：`useSelection.onPointerDown` 在完成态只排除 `.bar/.dd-menu`；点在标注工具栏上会冒泡到根节点触发 `beginPan` 并 `setPointerCapture`，pointerup 落到 root、按钮 `click` 不触发。现复用中键平移的 UI 排除选择器（按钮/输入与全部 `.nahida-surface` 浮层：标注工具栏、子工具条、样式面板、提示条等），保存 / 复制 / 设置 / 映射 / HDR / 撤销等按钮恢复可点；新增静态回归守卫与 Rust 单测。
+- **快速截屏（连拍，`Shift+F2`）没有 HDR 格式**：旧逻辑按 HDR 内容 → 全映射 → 仅 PNG；现无手动 M 档统一按「全不映射 + 最终域判定」：HDR 域且勾选 JXR / TIFF → 勾选的 HDR 容器 + PNG；SDR 域或未勾 HDR 容器 → 仅 PNG（PNG 仍按默认色调映射）。
+- **NSIS 卸载清理日志**：新增 `src-tauri/nsis-hooks.nsh`（`installerHooks`），普通卸载时 `RMDir /r "$INSTDIR\logs"`，安装目录与日志一并删除，不残留空目录。
+- **release 日志默认位置改为软件目录 `logs/`**：安装版 `%LOCALAPPDATA%\NanaShot\logs\`、便携版 exe 同目录 `logs\`、dev 仍项目根 `logs/`（用户自定义 `log_dir` 优先）。不再写 `%APPDATA%\com.nanashot.screenshot\logs`；普通卸载安装目录即一并删除日志。设置仍在 `%APPDATA%\com.nanashot.screenshot\settings.json`，WebView2 数据仍在 `%LOCALAPPDATA%\com.nanashot.screenshot\`。
+
+### 验证
+
+- 完成态 `保存` / `复制` 以真实鼠标事件（CDP）点击验证：`复制` 得到选区尺寸（1400×940）而非全屏，`保存` 落盘且 Toast 正常。
+- 快速截屏导出门控单测：HDR 域 + 已勾选 HDR 容器 → PNG + JXR + TIFF；SDR 域 → 仅 PNG。
+- release 日志目录：exe 同目录 `logs/`（安装版 `%LOCALAPPDATA%\NanaShot\logs\`）正常写入；AppData 日志目录不再新增写入；silent 安装 → 运行 → 卸载后安装目录（含 logs）删除，设置与旧 AppData 日志保留。
+- 门禁（2026-12-17）：`verify-all.ps1` 全过——vue-tsc / screen-ui 15 / check-motion 8 / check-known-defects **60** / clippy `-D warnings` / cargo test **289 passed / 25 ignored** / GPU smoke 25 / build；应用版本 0.1.1（`check-version.ps1` 三处一致）。
+
+---
+
 ## 0.1.0 — 首个公开发布版本（2026-12-16）
 
 > **状态**：已发布 GitHub Release `v0.1.0`（仓库 `Knot-chord/NanaShot`，2026-12-16）；安装包未代码签名。0.1.0 安装包/便携/安装后 exe 的 silent 安装/卸载/启动/单实例/CDP prod（`http://tauri.localhost`）/图标提取均已验证（2026-12-16）。

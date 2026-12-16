@@ -158,7 +158,7 @@ pub struct Settings {
     pub close_after_save: bool,
     /// 保存目录（空串 = 默认图片目录）
     pub save_dir: String,
-    /// 日志目录（空串 = 默认：dev 项目根 logs/ · release %APPDATA%\\com.nanashot.screenshot\\logs）
+    /// 日志目录（空串 = 默认：dev 项目根 logs/ · release exe 同目录 logs/）
     pub log_dir: String,
     /// PNG 色深：16 / 8
     pub png_depth: u8,

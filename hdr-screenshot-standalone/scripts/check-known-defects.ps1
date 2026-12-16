@@ -638,6 +638,20 @@ Assert-True "D53 椭圆/自由形缩放过渡走廉价边框层（段精灵 1D S
    (Has-Pattern $hdr 'cheap_border_ellipse_segments_follow_ring_and_scale') -and
    (Has-Pattern $hdr 'cheap_border_free_segments_follow_offset_polygon_and_joins'))
 
+# 50) 完成态浮层按钮必须可点击：根节点 pointerdown 不得在 UI 浮层上开始平移并捕获
+#     pointer（否则 pointerup 落到 root，click 不触发 → 保存/复制/设置/HDR 等全部失效）。
+#     同时快速截屏（连拍）无用户 M 档，必须按全不映射 + 最终域判定，HDR 内容才能出勾选的
+#     HDR 容器（旧实现 HDR→全映射→永远只 PNG）。
+$sel = Join-Path $src "windows\capture\useSelection.ts"
+$burst = Join-Path $tauri "core\burst.rs"
+$selRaw = Get-Content -Raw -Encoding UTF8 $sel
+$burstRaw = Get-Content -Raw -Encoding UTF8 $burst
+Assert-True "完成态 UI 浮层 pointerdown 不触发根平移；快速截屏按全不映射出 HDR 格式" `
+  (($selRaw -match [regex]::Escape('if (tgt?.closest(MIDDLE_PAN_BLOCK_SELECTOR)) return;')) -and
+   (Has-Pattern $sel '\.anno-toolbar') -and
+   (Has-Pattern $burst 'let mapping_tier = crate::core::display::MapMode::None') -and
+   -not ($burstRaw -match 'mapping_tier = if kind == crate::core::hdr::tonemap::FrameKind::Hdr'))
+
 ""
 "结果: $checks 条断言，$fail 条失败"
 if ($fail -gt 0) { exit 1 }
