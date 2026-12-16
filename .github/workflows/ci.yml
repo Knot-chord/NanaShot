@@ -59,6 +59,15 @@ jobs:
       - name: Frontend build
         run: pnpm --filter @nanashot/hdr-screenshot-standalone exec vite build
 
+      # tauri-build 的 build.rs 会校验 bundle.externalBin 源文件存在；binaries/ 是生成物且已 gitignore，
+      # 干净 checkout 上先放一个空占位文件让 cargo/clippy/test 过 build.rs（不参与 CI 产物）。
+      - name: Prepare sidecar placeholder
+        shell: pwsh
+        run: |
+          $sidecar = "hdr-screenshot-standalone/src-tauri/binaries/hkswallow-x86_64-pc-windows-msvc.exe"
+          New-Item -ItemType Directory -Force -Path (Split-Path $sidecar) | Out-Null
+          if (-not (Test-Path $sidecar)) { New-Item -ItemType File -Path $sidecar | Out-Null }
+
       - name: Rust clippy
         run: cargo clippy --manifest-path hdr-screenshot-standalone/src-tauri/Cargo.toml --all-targets -- -D warnings
 

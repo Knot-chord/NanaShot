@@ -123,6 +123,10 @@ if ($SkipBuild) {
   # ---- 5) release 二进制（custom-protocol 必须启用，否则导航到 devUrl；cargo 会一并构建两个 bin） ----
   # 保留这一步：先产出 hkswallow.exe 供下一步复制为 sidecar。tauri build 随后会以同一
   # --features custom-protocol 再跑 cargo，不会把 feature 丢掉。
+  # 干净 checkout 上 binaries/ 不存在（生成物、已 gitignore），而 tauri-build 的 build.rs
+  # 会校验 externalBin 源文件存在；先放空占位让 cargo 能构建，随后用真实 hkswallow.exe 覆盖。
+  if (-not (Test-Path -LiteralPath $sidecarDir)) { New-Item -ItemType Directory -Force -Path $sidecarDir | Out-Null }
+  if (-not (Test-Path -LiteralPath $sidecar)) { New-Item -ItemType File -Path $sidecar | Out-Null }
   Step 'cargo build --release --features custom-protocol'
   $env:CARGO_INCREMENTAL = '0'
   Push-Location -LiteralPath (Join-Path $app 'src-tauri')

@@ -17,6 +17,7 @@
   → 输出 `发布产物\NanaShot-Setup-<版本>-x64.exe`（顶层）与
   `发布产物\编译产物\`（平铺、每次覆盖；含 portable zip，版本号在文件名里）。旧 `发布产物\发布包\` 与 `dist-release/` 废弃；
   `src-tauri/binaries/` 为生成物，加入 `.gitignore`，不进仓库/源码包。
+- **修复 CI/干净源码构建缺 sidecar 源文件**：`bundle.externalBin` 要求 `src-tauri/binaries/hkswallow-x86_64-pc-windows-msvc.exe` 在 `cargo` 首次编译时就存在，而该目录是生成物且已 gitignore；CI（`ci.yml`）、release workflow 与 `release-build.ps1` 现在先创建空占位文件满足 tauri-build 的 `build.rs` 校验，构建出真实 `hkswallow.exe` 后再覆盖 sidecar（打包产物仍为真实 sidecar）。修复了首次 GitHub Actions 因 `resource path ... doesn't exist` 失败的问题。
 - **修复发布 exe 漏 `custom-protocol` 回退 devUrl**（提交 `44d5a27`）：Tauri CLI 2.13.0 的 `tauri build` 不会自动启用本仓库的自定义 feature；`release-build.ps1` 与根 `release.yml` 的 `tauri build` 现显式传 `--features custom-protocol`，并在打包后断言 `bin-NanaShot` 指纹含该 feature；0.1.0 发布产物已据此重建（prod URL=`http://tauri.localhost`）。
 - **品牌改名 NanaShot，版本 0.1.0**：产品名 / 主 exe / 安装包 / 便携 zip / 安装目录已更名为
   `NanaShot`、`NanaShot.exe`、`NanaShot-Setup-0.1.0-x64.exe`、`NanaShot-0.1.0-windows-x64-portable.zip`、

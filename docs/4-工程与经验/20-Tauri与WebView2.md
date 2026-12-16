@@ -173,7 +173,7 @@ Tauri 在 `setup` 之前就按配置创建窗口（`create` 默认 true），所
 
 | 步骤 | 命令（现行脚本原文） | 说明 |
 |---|---|---|
-| 1 | `pnpm build`（= `vue-tsc --noEmit && vite build`） | 产出 `hdr-screenshot-standalone/dist/`（Vite 默认输出）。 |
+| 1 | `pnpm build`（= `vue-tsc --noEmit && vite build`） | 产出 `hdr-screenshot-standalone/dist/`（Vite 默认输出）。**干净 checkout 上还须先创建 `src-tauri/binaries/hkswallow-x86_64-pc-windows-msvc.exe` 空占位**（构建生成物、已 gitignore；否则下一步 cargo 的 tauri-build `build.rs` 报 `resource path ... doesn't exist`；真实 sidecar 在第 3 步覆盖）。CI/release workflow/`release-build.ps1` 已内置占位步骤。 |
 | 2 | `cargo build --release --features custom-protocol` | 编 lib + 两个 bin（主程序 + `hkswallow`）。**必须**带 feature（下条）。`release-build.ps1` 设 `CARGO_INCREMENTAL=0`。 |
 | 3 | 复制 sidecar | `copy target/release/hkswallow.exe → src-tauri/binaries/hkswallow-x86_64-pc-windows-msvc.exe`，脚本还校验两份 SHA256 相同。缺了它 `tauri build` 会在 externalBin 处失败/产物缺 sidecar。 |
 | 4 | `pnpm exec tauri build --bundles nsis --features custom-protocol` | 重新跑 `beforeBuildCommand`（vue-tsc+vite）与 cargo（预期），再用 NSIS 打包；输出 `src-tauri/target/release/bundle/nsis/{productName}_{version}_x64-setup.exe`。**必须显式带 `--features custom-protocol`**：Tauri CLI 2.13.0 不会自动启用本仓库 Cargo.toml 的自定义 feature；漏传会以 default 重编并覆盖 `target/release/NanaShot.exe`，安装包内 exe 回退 devUrl。 |
@@ -210,7 +210,7 @@ Tauri 在 `setup` 之前就按配置创建窗口（`create` 默认 true），所
 | 主 exe | `NanaShot.exe` |
 | 便携包 | `NanaShot-0.1.0-windows-x64-portable.zip` |
 | 安装目录 | `%LOCALAPPDATA%\NanaShot` |
-| sidecar | `hkswallow.exe`（同目录，名字不变） |
+| sidecar | `hkswallow.exe`（同目录，名字不变）。**干净 checkout/CI 首次 cargo 前需放空占位**（`binaries/` 被 gitignore，tauri-build 只校验路径存在），构建出真实 `hkswallow.exe` 后覆盖；`tauri dev` 也需占位。 |
 
 > 0.1.0 已本地构建并验证，待发布（未 push / 未打 tag；2026-12-16；用户可见字符串、`index.html`、脚本、workflow 均已同步为 NanaShot）。实测注意：`tauri build` 会把**打进安装包**的主 exe 打上 bundle type 标记（`BUNDLE_TYPE_VAR_NSS`），而 `target/release/NanaShot.exe` 与 `编译产物/NanaShot.exe`（便携）为未标记版本（`BUNDLE_TYPE_VAR_UNK`）；两者同次构建、仅该 3 字节不同，哈希不直接相等（Tauri 上游行为）。`hkswallow.exe` 安装目录/编译产物/zip 哈希一致。
 
