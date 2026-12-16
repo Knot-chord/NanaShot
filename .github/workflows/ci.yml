@@ -53,6 +53,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # 仓库根 .cargo/config.toml 为国内 rsproxy 镜像（GitHub runner 上慢/超时）；
+      # CI 删除仓库级配置，改用默认 crates.io。
+      - name: Use default crates.io registry in CI
+        shell: pwsh
+        run: |
+          if (Test-Path .cargo/config.toml) { Remove-Item .cargo/config.toml -Force }
+
       - name: Frontend type check
         run: pnpm --filter @nanashot/hdr-screenshot-standalone exec vue-tsc --noEmit
 

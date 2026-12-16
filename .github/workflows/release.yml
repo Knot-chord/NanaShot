@@ -55,6 +55,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # 仓库根 .cargo/config.toml 是 rsproxy 镜像（GitHub runner 上慢/超时）；CI 改用默认 crates.io。
+      - name: Use default crates.io registry in CI
+        shell: pwsh
+        run: |
+          if (Test-Path .cargo/config.toml) { Remove-Item .cargo/config.toml -Force }
+
       # 版本三处一致：Cargo.toml / tauri.conf.json / package.json。
       # 当前 tauri.conf.json 的 version 是字面量（0.1.0），不是 ../package.json，
       # 因此统一用仓库脚本校验。

@@ -17,6 +17,7 @@
   → 输出 `发布产物\NanaShot-Setup-<版本>-x64.exe`（顶层）与
   `发布产物\编译产物\`（平铺、每次覆盖；含 portable zip，版本号在文件名里）。旧 `发布产物\发布包\` 与 `dist-release/` 废弃；
   `src-tauri/binaries/` 为生成物，加入 `.gitignore`，不进仓库/源码包。
+- **CI 使用默认 crates.io 源**：仓库根 `.cargo/config.toml` 为国内 rsproxy 镜像，GitHub Actions 上拉取 `wasi` 超时失败；`ci.yml` / `release.yml` 在 cargo 前删除仓库级配置、改用默认 crates.io（本地开发仍走 rsproxy）。
 - **CI 工具链固定 Rust 1.96.0**：`rust-toolchain.toml` 与 `.github/workflows/{ci,release}.yml` 统一 pin `1.96.0`（与本地验证/发布构建一致），避免 `stable` 漂移后新 clippy 规则（如 `chunks_exact_to_as_chunks`）在 CI 报错。
 - **修复 CI/干净源码构建缺 sidecar 源文件**：`bundle.externalBin` 要求 `src-tauri/binaries/hkswallow-x86_64-pc-windows-msvc.exe` 在 `cargo` 首次编译时就存在，而该目录是生成物且已 gitignore；CI（`ci.yml`）、release workflow 与 `release-build.ps1` 现在先创建空占位文件满足 tauri-build 的 `build.rs` 校验，构建出真实 `hkswallow.exe` 后再覆盖 sidecar（打包产物仍为真实 sidecar）。修复了首次 GitHub Actions 因 `resource path ... doesn't exist` 失败的问题。
 - **修复发布 exe 漏 `custom-protocol` 回退 devUrl**（提交 `44d5a27`）：Tauri CLI 2.13.0 的 `tauri build` 不会自动启用本仓库的自定义 feature；`release-build.ps1` 与根 `release.yml` 的 `tauri build` 现显式传 `--features custom-protocol`，并在打包后断言 `bin-NanaShot` 指纹含该 feature；0.1.0 发布产物已据此重建（prod URL=`http://tauri.localhost`）。
