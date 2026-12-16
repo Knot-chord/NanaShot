@@ -4,6 +4,26 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.2 — 修正 HDR 预览保存格式门控（2026-12-17）
+
+> **状态**：本地构建并验证；GitHub Release `v0.1.2`（安装包未代码签名）。0.1.1 的修复全部包含。
+
+### 修复
+
+- **HDR 预览下保存只剩 PNG（0.1.1 引入/延续的规则错误）**：0.1.1 的 F（保存格式）直接取 M 取档：HDR 内容默认 M=全映射，即使显示在 **HDR 预览**，`plan`/`SavePlan` 仍按 All 把输出裁剪为仅 PNG。按用户澄清：**全映射只对应“HDR 内容以 SDR 看（或落 SDR 屏）”**；HDR 预览不映射，SDR 内容本身在 SDR 域也不映射。
+  - `display::plan`：`mappingEffective := content_hdr && (view=SDR || 屏为 SDR)`；HDR 预览/SDR 内容不生效。
+  - `display::plan` 与 `SavePlan::mapping_tier`：F 只取**生效映射档**（未生效屏按全不映射/None 参与聚合）→ HDR 预览下 HDR 内容按全不映射 + 最终域判定：**PNG + 勾选的 JXR/TIFF**；SDR 域仍只 PNG。
+  - 前端 `planArg` 下发 `mappingEffective`（`SaveScreenPlan` 旧调用缺省 true 保持兼容）；PNG 导出映射仅 HDR 内容按 M 取档（SDR 内容恒不映射）。
+  - 测试：更新 display 映射矩阵；新增 `save_plan_mapping_tier_uses_effective_mapping`；新增守卫 #51。
+
+### 验证
+
+- 映射单测/保存单测通过：HDR 预览 + 全映射 → 域 HDR 输出 all；HDR→SDR 全映射 → 仅 PNG；SDR 内容不映射（域 SDR → 仅 PNG）。
+- `verify-all.ps1`（应用 0.1.2）全过：vue-tsc / screen-ui 15 / check-motion 8 / check-known-defects **61** / clippy `-D warnings` / cargo test **290 passed / 25 ignored** / GPU smoke 25 / build。
+- 运行验证：0.1.2 本机启动，SDR 画面（SDR 域）保存仍只 PNG、日志 `F：映射档=None × 最终域=Sdr → 仅 PNG`；HDR 分支由 display 矩阵与 `save_plan_mapping_tier_uses_effective_mapping` 单测验证。silent 安装 → 启动/单实例 → 生成安装目录 `logs/` → 卸载后安装目录（含日志）删除、设置保留，通过。
+
+---
+
 ## 0.1.1 — 修复完成态工具栏点击与快速截屏 HDR 格式（2026-12-17）
 
 > **状态**：本地构建并验证；GitHub Release `v0.1.1`（安装包未代码签名）。

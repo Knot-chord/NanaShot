@@ -652,6 +652,22 @@ Assert-True "完成态 UI 浮层 pointerdown 不触发根平移；快速截屏�
    (Has-Pattern $burst 'let mapping_tier = crate::core::display::MapMode::None') -and
    -not ($burstRaw -match 'mapping_tier = if kind == crate::core::hdr::tonemap::FrameKind::Hdr'))
 
+# 51) F 绑定**生效映射档**：全映射只对应 HDR 内容以 SDR 看（或落 SDR 屏）；HDR 预览和
+#     SDR 内容不映射。否则 HDR 预览下保存会被误裁剪成仅 PNG（2026-12-17 用户反馈）。
+$dispCore = Join-Path $tauri "core\display.rs"
+$saveCore = Join-Path $tauri "core\save.rs"
+$dispRaw = Get-Content -Raw -Encoding UTF8 $dispCore
+$saveRaw = Get-Content -Raw -Encoding UTF8 $saveCore
+$flowRaw = Get-Content -Raw -Encoding UTF8 $flow
+Assert-True "保存格式 F 只取生效映射档（HDR 预览/SDR 内容不映射；全映射仅 HDR→SDR）" `
+  ($dispRaw.Contains('let effective_here = content_hdr && (v_here == View::Sdr || !s.hdr);') -and
+   $dispRaw.Contains('let png_mapped = content_hdr && out.iter().any(|s| s.mapping != MapMode::None);') -and
+   $dispRaw.Contains('if s.mapping_effective {') -and
+   $saveRaw.Contains('if s.mapping_effective {') -and
+   $saveRaw.Contains('#[serde(default = "default_mapping_effective")]') -and
+   $flowRaw.Contains('mappingEffective: s.mappingEffective') -and
+   -not ($dispRaw -match 'mapping_tier_of\(out\.iter\(\)\.map\(\|s\| s\.mapping\)\)'))
+
 ""
 "结果: $checks 条断言，$fail 条失败"
 if ($fail -gt 0) { exit 1 }

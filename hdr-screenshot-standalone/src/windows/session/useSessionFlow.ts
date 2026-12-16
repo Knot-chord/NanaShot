@@ -1514,8 +1514,10 @@ export function useSessionFlow(ctx: UseSessionFlowCtx) {
    * 只消费这里下发的 `DisplayPlan` 字段——原样搬，不做二次判定、不新增第二套状态。
    * - 容器结论 F 不从这里发：命令层按设置（HDR 容器勾选）+ 保存侧最终合成帧
    *   的域判定，经 `display::plan_formats` 唯一决策后写入 `SavePlan.formats`。
-   * - `pngMapped`：PNG 是否走映射（M 取档，与 L3 无关·`06 §1` 步骤 6）。
+   * - `pngMapped`：PNG 导出是否走映射（HDR 内容按 M 取档；SDR 内容恒不映射）。
    * - 逐屏 `target`/`mapping`：plan 的逐屏结论（屏原点键 = `rectUnionLocal[0..2]`）。
+   * - `mappingEffective`：该屏 M 是否生效（仅 HDR 内容以 SDR 看 / 落 SDR 屏）。
+   *   保存格式 F 只按生效映射档判定：HDR 预览不映射 → 保留 HDR 容器；全映射仅 PNG。
    * 映射结论未建立（窗口模式/决议未回）→ undefined，后端走内容识别兜底（旧行为）。 */
   function planArg() {
     const p = displayPlan.value;
@@ -1527,6 +1529,7 @@ export function useSessionFlow(ctx: UseSessionFlowCtx) {
         monY: Math.round(s.rectUnionLocal[1]),
         target: s.target,
         mapping: s.mapping,
+        mappingEffective: s.mappingEffective,
       })),
     };
   }

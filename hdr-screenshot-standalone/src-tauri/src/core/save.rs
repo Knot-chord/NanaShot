@@ -97,9 +97,17 @@ pub struct SaveScreenPlan {
     pub mon_y: i32,
     /// `ScreenPlan.target`：该屏**显示**结论（随 L3 变；保存侧只留痕，不据此选映射）。
     pub target: Target,
-    /// `ScreenPlan.mapping`：该屏 M 取档——**保存侧映射的唯一判据**
-    /// （`06 §1` 步骤 6：PNG 是否映射只看 M，与 L3 无关；`06 I3`：保存侧只看档位）。
+    /// `ScreenPlan.mapping`：该屏 M 取档——PNG 导出映射的判据（SDR 内容在前端已置为 none）。
     pub mapping: MapMode,
+    /// `ScreenPlan.mappingEffective`：M 是否生效（仅 HDR 内容以 SDR 看 / 落 SDR 屏）。
+    /// 决定保存格式 F：HDR 预览（不映射）必须按全不映射的域判定规则保留 HDR 容器。
+    /// 旧调用/缺字段时缺省 true，保持原有显式 M 行为。
+    #[serde(default = "default_mapping_effective")]
+    pub mapping_effective: bool,
+}
+
+fn default_mapping_effective() -> bool {
+    true
 }
 
 impl SavePlan {
@@ -120,7 +128,16 @@ impl SavePlan {
                 _ => MapMode::None,
             };
         }
-        crate::core::display::mapping_tier_of(self.screens.iter().map(|s| s.mapping))
+        // F 只看生效的映射档：HDR 内容以 HDR 看（mappingEffective=false）时该屏按
+        // 全不映射（None）计——否则 HDR 预览下保存会被误裁剪成仅 PNG。全不映射屏与
+        // 未生效屏都为 None，聚合仍沿用同一 mapping_tier_of（Partial > None > All）。
+        crate::core::display::mapping_tier_of(self.screens.iter().map(|s| {
+            if s.mapping_effective {
+                s.mapping
+            } else {
+                MapMode::None
+            }
+        }))
     }
 
     /// 像素链兜底 kind：PNG 走映射 → `Hdr`（映射）；不映射 → `PureSdr`（直通）。
@@ -2381,6 +2398,7 @@ mod tests {
             mon_y: 0,
             target,
             mapping,
+            mapping_effective: true,
         };
         let plan = SavePlan {
             formats: SaveFormats::default(),
@@ -2401,6 +2419,36 @@ mod tests {
         assert_eq!(ov[1].mapped, Some(false));
         assert_eq!(ov[2].mapped, Some(true));
         assert!(ov[2].partial, "部分映射屏必须标记 partial（掩膜 carve）");
+    }
+
+    /// F 的映射档必须取**生效映射**：HDR 内容以 HDR 看（mappingEffective=false）时，
+    /// 即使 M 取档=All 也不得把保存裁剪为仅 PNG（应走全不映射 + 最终域判定）。
+    #[test]
+    fn save_plan_mapping_tier_uses_effective_mapping() {
+        let screen = |mapping_effective| SaveScreenPlan {
+            mon_x: 0,
+            mon_y: 0,
+            target: Target::Raw,
+            mapping: MapMode::All,
+            mapping_effective,
+        };
+        let plan = |mapping_effective| SavePlan {
+            formats: SaveFormats::default(),
+            png_mapped: Some(true),
+            screens: vec![screen(mapping_effective)],
+        };
+        assert_eq!(plan(true).mapping_tier(), MapMode::All, "HDR→SDR 全映射生效");
+        assert_eq!(
+            plan(false).mapping_tier(),
+            MapMode::None,
+            "HDR 预览无映射：F 应按全不映射的域判定规则"
+        );
+        // 旧调用缺 mappingEffective → 缺省 true，保持原行为。
+        let old: SavePlan = serde_json::from_str(
+            r#"{"pngMapped":true,"screens":[{"monX":0,"monY":0,"target":"raw","mapping":"all"}]}"#,
+        )
+        .expect("旧调用反序列化失败");
+        assert!(old.screens[0].mapping_effective);
     }
 
     /// R4：像素链 base kind 只由 plan.png_mapped 决定（保存层不再跑内容识别）；
@@ -2829,6 +2877,7 @@ mod tests {
                 mon_y: hdr.rect.y,
                 target: Target::Raw,
                 mapping: MapMode::None,
+                mapping_effective: true,
             }],
         }
     }

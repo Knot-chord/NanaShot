@@ -393,7 +393,8 @@ fn default_mapping(content_hdr: bool) -> MapMode {
 ///
 /// `intent.containers` = 设置页保存容器勾选（`HdrFormats`）；`intent.final_domain`
 /// = 加标注后最终合成帧的域判定结果（[`over_sdr`] 的帧级汇总）。两者只驱动 F
-/// （`formats`），不参与显示模式/映射/亮度判定（`06`：L3/落点屏不影响 F）。
+/// （`formats`），不参与显示模式/映射/亮度判定。F 使用**生效的映射档**：HDR 内容
+/// 以 HDR 看时不映射（保留 HDR 原件）；只有 HDR 内容以 SDR 看（或落 SDR 屏）才映射。
 pub fn plan(content_hdr: bool, screens: &[Screen], intent: &Intent) -> DisplayPlan {
     // 支持集/默认显示只看**落点屏**（06 §5：显示屏幕 = 唤醒时鼠标(光标)所在屏）。
     let landing = intent
@@ -428,8 +429,10 @@ pub fn plan(content_hdr: bool, screens: &[Screen], intent: &Intent) -> DisplayPl
             .mapping_for(s.num)
             .or(intent.mapping)
             .unwrap_or_else(|| default_mapping(content_hdr));
-        // 该屏的生效条件：该屏以 SDR 看，或该屏本身是 SDR 屏（HDR 内容无法直出）。
-        let effective_here = v_here == View::Sdr || !s.hdr;
+        // 该屏的生效条件：仅 **HDR 内容**需要被压到 SDR 时——该屏以 SDR 看，或
+        // 该屏本身是 SDR 屏（HDR 内容无法直出）。HDR 预览不映射；SDR 内容本就位于
+        // SDR 域，不该被映射（2026-12-17 用户裁定：全映射只对应 HDR→SDR）。
+        let effective_here = content_hdr && (v_here == View::Sdr || !s.hdr);
         let mapped = effective_here && m_here == MapMode::All;
         let gain = if mapped && s.hdr {
             sdr_gain(s.sdr_white_nits)
@@ -456,12 +459,26 @@ pub fn plan(content_hdr: bool, screens: &[Screen], intent: &Intent) -> DisplayPl
     let partial = out
         .iter()
         .any(|s| s.mapping == MapMode::Partial && s.mapping_effective);
-    let png_mapped = out.iter().any(|s| s.mapping != MapMode::None);
-    // D32：F 绑定映射档（逐屏 M → 整图档；与 L3 无关，不受 mapping_effective 影响）。
+    // PNG 导出：HDR 内容按 M 档（全映射/部分映射 → PNG 走色调映射；SDR 内容恒不映射）。
+    // 注：这是 PNG 的导出链选择，不改变“以 HDR 看时 F 不按映射档裁剪”的规则。
+    let png_mapped = content_hdr && out.iter().any(|s| s.mapping != MapMode::None);
+    // F 绑定**生效的映射档**：HDR 内容以 HDR 看/ SDR 内容 → 无映射（None），按全不映射
+    // 的域判定规则出格式；只有 HDR 内容以 SDR 看（或落 SDR 屏）才采用 M 档。
+    // 全映射仅 PNG；全不映射/部分映射按域与勾选项产出（2026-12-17 用户裁定）。
     let format_mapping = if out.is_empty() {
-        mapping
+        if content_hdr && view == View::Sdr {
+            mapping
+        } else {
+            MapMode::None
+        }
     } else {
-        mapping_tier_of(out.iter().map(|s| s.mapping))
+        mapping_tier_of(out.iter().map(|s| {
+            if s.mapping_effective {
+                s.mapping
+            } else {
+                MapMode::None
+            }
+        }))
     };
 
     DisplayPlan {
@@ -579,9 +596,10 @@ mod tests {
         assert_eq!(allowed.view, View::Sdr);
     }
 
-    /// M 生效只看 L3=SDR。
+    /// M 生效条件：**HDR 内容**且需要压到 SDR（以 SDR 看 / 落 SDR 屏）。
+    /// SDR 内容不映射；HDR 内容以 HDR 看不映射（2026-12-17 用户裁定）。
     #[test]
-    fn mapping_effective_only_when_sdr_view() {
+    fn mapping_effective_only_for_hdr_content_needing_mapping() {
         assert!(!plan(true, &[HDR], &UNSET).any_screen_mapped);
         let sdr = plan(
             true,
@@ -593,6 +611,29 @@ mod tests {
             },
         );
         assert!(sdr.any_screen_mapped);
+        let hdr_view_all = plan(
+            true,
+            &[HDR],
+            &Intent {
+                view: Some(View::Hdr),
+                mapping: Some(MapMode::All),
+                ..Intent::unset()
+            },
+        );
+        assert!(!hdr_view_all.any_screen_mapped, "HDR 预览不做映射");
+        let sdr_content = plan(
+            false,
+            &[HDR],
+            &Intent {
+                view: Some(View::Sdr),
+                mapping: Some(MapMode::All),
+                ..Intent::unset()
+            },
+        );
+        assert!(
+            !sdr_content.any_screen_mapped,
+            "SDR 内容位于 SDR 域，不需要映射"
+        );
     }
 
     /// 全不映射：即使生效也不映射。
@@ -820,27 +861,27 @@ mod tests {
                 }
             }
         }
-        // plan() 输出同一结论（显式映射档下 content_hdr / 屏幕不影响 F）。
+        // plan() 输出同一结论：显式映射档只在 **HDR 内容以 SDR 看** 时生效。
+        let sdr_intent = |mapping, domain| Intent {
+            view: Some(View::Sdr),
+            mapping: Some(mapping),
+            containers: all,
+            final_domain: domain,
+            ..Intent::unset()
+        };
         for content_hdr in [true, false] {
             for mapping in [MapMode::All, MapMode::None, MapMode::Partial] {
                 for domain in [Sdr, Hdr] {
-                    let intent = Intent {
-                        mapping: Some(mapping),
-                        containers: all,
-                        final_domain: domain,
-                        ..Intent::unset()
-                    };
-                    let p = super::plan(content_hdr, &[HDR], &intent);
+                    let p = super::plan(content_hdr, &[HDR], &sdr_intent(mapping, domain));
                     assert_eq!(
                         p.formats,
-                        plan_formats(all, mapping, domain),
-                        "plan 映射档 {mapping:?} 域 {domain:?}"
+                        plan_formats(all, if content_hdr { mapping } else { MapMode::None }, domain),
+                        "以 SDR 看：contentHdr={content_hdr} 映射档 {mapping:?} 域 {domain:?}"
                     );
                 }
             }
         }
-        // 默认 M 档仍由 L2 决定（L2 只经默认 M 档间接影响 F）：
-        // HDR 内容默认 All → 只 PNG；SDR 内容默认 None → 域 HDR 时出 HDR 容器。
+        // HDR 内容默认以 HDR 看：不映射 → 按全不映射 + 最终域判定，保留 HDR 容器。
         let hdr_content = super::plan(
             true,
             &[HDR],
@@ -850,50 +891,58 @@ mod tests {
                 ..Intent::unset()
             },
         );
-        assert_eq!(hdr_content.formats, png_only, "HDR 内容默认全映射 → 只 PNG");
+        assert_eq!(
+            hdr_content.formats, all,
+            "HDR 内容以 HDR 看：不映射，HDR 域出 HDR 容器 + PNG"
+        );
+        // SDR 内容不映射：域 SDR → 仅 PNG。
         let sdr_content = super::plan(
             false,
             &[HDR],
             &Intent {
                 containers: all,
-                final_domain: Hdr,
+                final_domain: Sdr,
                 ..Intent::unset()
             },
         );
-        assert_eq!(sdr_content.formats, all, "SDR 内容默认全不映射 → 域 HDR 出 HDR 容器");
+        assert_eq!(sdr_content.formats, png_only, "SDR 内容不映射，SDR 域仅 PNG");
     }
 
-    /// L3 预览模式 / 落点屏 / 内容识别结果都不影响 F（映射档由用户意图固定时）。
+    /// F 跟随**生效映射档**：HDR 内容以 SDR 看 + 全映射 → PNG；HDR 内容以 HDR 看
+    /// （不映射）→ 域 HDR 出 HDR 容器；SDR 内容不映射（SDR 域仍仅 PNG）。
     #[test]
-    fn f_ignores_view_landing_and_content_kind() {
+    fn f_follows_effective_mapping() {
         let all = SaveFormats {
             png: true,
             jxr: true,
             tiff: true,
         };
-        for mapping in [MapMode::All, MapMode::None, MapMode::Partial] {
-            let expected = plan_formats(all, mapping, FinalDomain::Hdr);
-            for content_hdr in [true, false] {
-                for screen in [HDR, SDR] {
-                    for view in [Some(View::Hdr), Some(View::Sdr), None] {
-                        for landing_screen in [None, Some(1), Some(2)] {
-                            let intent = Intent {
-                                view,
-                                landing_screen,
-                                mapping: Some(mapping),
-                                containers: all,
-                                final_domain: FinalDomain::Hdr,
-                                ..Intent::unset()
-                            };
-                            let p = super::plan(content_hdr, &[screen], &intent);
-                            assert_eq!(
-                                p.formats, expected,
-                                "F 不应随 L3/落点/内容变化（显式 M={mapping:?}）"
-                            );
-                        }
-                    }
-                }
-            }
+        let png_only = plan_formats(all, MapMode::All, FinalDomain::Hdr);
+        for domain in [FinalDomain::Sdr, FinalDomain::Hdr] {
+            let plain = plan_formats(all, MapMode::None, domain);
+            let mut intent = Intent {
+                view: Some(View::Sdr),
+                landing_screen: Some(2),
+                mapping: Some(MapMode::All),
+                containers: all,
+                final_domain: domain,
+                ..Intent::unset()
+            };
+            // HDR→SDR：全映射生效 → 只 PNG。
+            let p = super::plan(true, &[HDR], &intent);
+            assert_eq!(p.formats, png_only, "HDR 内容以 SDR 看 + 全映射 → PNG");
+            assert!(p.screens[0].mapping_effective);
+            // 同一个 M=全映射，切回 HDR 预览：映射不生效 → 按全不映射 + 域判定。
+            intent.view = Some(View::Hdr);
+            let q = super::plan(true, &[HDR], &intent);
+            assert_eq!(q.formats, plain, "HDR 内容以 HDR 看：不映射，保留 HDR 原件");
+            assert!(!q.screens[0].mapping_effective);
+            // SDR 内容即使 M=全映射也不映射；SDR 域只 PNG。
+            intent.view = Some(View::Sdr);
+            intent.final_domain = FinalDomain::Sdr;
+            let r = super::plan(false, &[HDR], &intent);
+            assert_eq!(r.formats, plan_formats(all, MapMode::None, FinalDomain::Sdr));
+            assert!(!r.screens[0].mapping_effective);
         }
     }
 
@@ -981,9 +1030,10 @@ mod tests {
         assert!(!over_sdr(pulled, 3.0), "混合后回到 SDR 白以内 → 不计");
     }
 
-    /// PNG 是否走映射只看 M 取档（06 §1 步骤 6）。
+    /// PNG 导出映射：HDR 内容按 M 取档（与 L3 无关，以 HDR 看时 PNG 仍做色调映射）；
+    /// SDR 内容在 SDR 域，不映射。
     #[test]
-    fn png_mapping_follows_mapping_tier_only() {
+    fn png_mapping_only_for_hdr_content() {
         for content_hdr in [true, false] {
             assert_eq!(plan(content_hdr, &[HDR], &UNSET).png_mapped, content_hdr);
             let none = plan(
@@ -997,13 +1047,13 @@ mod tests {
                 &[HDR],
                 &Intent { mapping: Some(MapMode::All), ..Intent::unset() },
             );
-            assert!(all.png_mapped);
+            assert_eq!(all.png_mapped, content_hdr);
             let sdr_view = plan(
                 content_hdr,
                 &[HDR],
                 &Intent { view: Some(View::Sdr), mapping: Some(MapMode::All), ..Intent::unset() },
             );
-            assert!(sdr_view.png_mapped, "PNG 口径与 L3 无关");
+            assert_eq!(sdr_view.png_mapped, content_hdr, "SDR 内容不映射");
         }
     }
 
@@ -1048,8 +1098,10 @@ mod tests {
             containers: SaveFormats::default(),
             final_domain: FinalDomain::Sdr,
         };
-        let q = plan(false, &[HDR, SDR], &one_all);
+        let q = plan(true, &[HDR, SDR], &one_all);
         assert!(q.png_mapped, "屏幕1 全映射 → PNG 需要映射");
+        let r = plan(false, &[HDR, SDR], &one_all);
+        assert!(!r.png_mapped, "SDR 内容不映射");
     }
 
     /// L3 全局单值：落点 HDR 屏时可 HDR；SDR 来源屏段回落 SDR。
