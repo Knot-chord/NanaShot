@@ -1,6 +1,6 @@
 [package]
 name = "nanashot"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 description = "NanaShot 独立发行版：Windows HDR 格式截图工具（双轨纯净原则，无集成代码）"
 # 多 bin 消歧（POC 实证：加 example/bin 后 tauri dev 的 cargo run 无法自动选 bin，须显式指定主 bin）

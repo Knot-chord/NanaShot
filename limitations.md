@@ -1,4 +1,4 @@
-# 已知限制（NanaShot 0.1.4，2026-12-17 更新；内部迭代 12.7.0 收口）
+# 已知限制（NanaShot 0.1.5，2026-12-17 更新；内部迭代 12.7.0 收口）
 
 > 发布前必须以本文件为准；标「待验证」的项没有实机证据，不要写成已支持。
 > **环境时效**：本机当前仅主屏在线（2880×1800 HDR）；副屏 TV（1920×1080 SDR）当前离线。文中 2026-12-15/16 的双屏/跨屏结论均为**历史实测（副屏当时在线）**，不是当前在线环境。
@@ -91,15 +91,15 @@
 
 ## 工程
 
-9. **发布/CI、安装包与未签名**：0.1.4 **已发布 GitHub Release `v0.1.4`（仓库 `Knot-chord/NanaShot`，2026-12-17）**；根 `.github/workflows/ci.yml` 覆盖 vue-tsc + vite build +
+9. **发布/CI、安装包与未签名**：0.1.5 **已发布 GitHub Release `v0.1.5`（仓库 `Knot-chord/NanaShot`，2026-12-17）**；根 `.github/workflows/ci.yml` 覆盖 vue-tsc + vite build +
    clippy + cargo test（GPU smoke 25 条不进 CI，需真 GPU/会话）；`release.yml` 在 `v*`
    标签/手动触发时构建 NSIS 安装包与便携 zip 并创建 draft Release。本地发布由
    `hdr-screenshot-standalone/scripts/release-build.ps1` 输出到 `发布产物\`：
-   - `NanaShot-Setup-0.1.4-x64.exe`（顶层）：单 exe NSIS 安装包（`bundle.active=true`、
+   - `NanaShot-Setup-0.1.5-x64.exe`（顶层）：单 exe NSIS 安装包（`bundle.active=true`、
      `externalBin` sidecar），currentUser 安装到 `%LOCALAPPDATA%\NanaShot`，含 `NanaShot.exe`、
-     `hkswallow.exe` 与 `uninstall.exe`，安装界面简体中文/英文；WebView2 Runtime 用安装器默认的按需引导安装（未设最低版本）。0.1.4 安装包已实测 silent 安装/卸载、启动与单实例（2026-12-17；0.1.0 与旧名 12.7.0 构建亦有历史实测）；旧名清理后已按 `identifier=com.nanashot.screenshot`、`publisher=NanaShot` 重建并复验（旧设置本地迁移、旧目录保留）；未做完整界面点击验收。
+     `hkswallow.exe` 与 `uninstall.exe`，安装界面简体中文/英文；WebView2 Runtime 用安装器默认的按需引导安装（未设最低版本）。0.1.5 安装包已实测 silent 安装/卸载、启动与单实例（2026-12-17；0.1.0 与旧名 12.7.0 构建亦有历史实测）；旧名清理后已按 `identifier=com.nanashot.screenshot`、`publisher=NanaShot` 重建并复验（旧设置本地迁移、旧目录保留）；未做完整界面点击验收。
    - `编译产物\`（平铺，无版本子目录，每次覆盖）：两 exe + LICENSE + 字体许可 + README/CHANGELOG/limitations + SHA256SUMS +
-     manifest + `NanaShot-0.1.4-windows-x64-portable.zip`（zip 只含两 exe + LICENSE +
+     manifest + `NanaShot-0.1.5-windows-x64-portable.zip`（zip 只含两 exe + LICENSE +
      字体许可 + SHA256SUMS，不含 docs/清单）。
 
    版本号三处一致性由 `check-version.ps1` 校验。**未接入代码签名（Authenticode）**：从 GitHub 下载

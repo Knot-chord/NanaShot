@@ -4,6 +4,25 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.5 — 快速截屏独立保存格式设置（2026-12-17）
+
+> **状态**：本地构建并验证；GitHub Release `v0.1.5`（安装包未代码签名）。0.1.1–0.1.4 的修复全部包含。
+
+### 新增
+
+- **快速截屏（Shift+F2）独立 HDR 输出格式 `burstFormats`**：不再共用普通截图的 `hdrFormats`，因为连拍 JXR 约 80MB/张、TIFF f32 约 25MB+/张，会很快占满磁盘。
+  - 默认 **仅 PNG**（省空间）；设置 → 保存 → 输出格式 →「快速截屏 HDR 输出」可独立勾选 JXR / TIFF（至少一项；全不勾钳回 PNG）。
+  - 普通截图保留原「普通截图 HDR 输出」`hdrFormats` 设置不变；TIFF 位深仍为共用设置（任一 TIFF 勾选时显示）。
+  - 连拍 worker 的预建格式目录与格式门控全部改读 `cfg.burst_formats`；HDR 内容 + 勾选 JXR/TIFF 才输出 HDR 原件 + PNG；SDR 内容仍只 PNG。
+  - 新增配置默认/守卫（#53）与 `burst_formats_default_png_only` 单测；设置页新增独立多选组。
+
+### 验证
+
+- `verify-all.ps1`（应用 0.1.5）全过：vue-tsc / screen-ui 15 / check-motion 8 / check-known-defects **63** / clippy `-D warnings` / cargo test **293 passed / 25 ignored** / GPU smoke 25 / build。
+- 运行验证：0.1.5 本机启动；设置 → 保存 → 输出格式显示两组独立多选——普通截图 `PNG/JXR/TIFF = true/true/true`，快速截屏 `PNG/JXR/TIFF = true/false/false`。点击快速截屏 JXR → `settings.json` 的 `burstFormats={png:true,jxr:true,tiff:false}` 落盘，同时 `hdrFormats` 保持 `png:true,jxr:true,tiff:true` 不变；再点一次恢复默认 PNG-only。0.1.5 silent 安装 → 启动/单实例 → 生成安装目录 `logs/` → 卸载后安装目录（含日志）删除，通过。
+
+---
+
 ## 0.1.4 — 快速截屏 HDR 输出 + 设置分类规则落盘（2026-12-17）
 
 > **状态**：本地构建并验证；GitHub Release `v0.1.4`（安装包未代码签名）。0.1.1–0.1.3 的修复全部包含。

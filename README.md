@@ -5,10 +5,10 @@
 ![Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078D6?style=flat-square)
 ![HDR](https://img.shields.io/badge/HDR-scRGB%20FP16-0f9d58?style=flat-square)
 ![Tauri 2 + Vue 3](https://img.shields.io/badge/Tauri%202%20%2B%20Vue%203-2f7d74?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.1.4-blue?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.1.5-blue?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)
 
-> **0.1.4** · 补丁版（HDR 预览保存：格式门控与最终域判定都取生效映射，保留 HDR 原件；全映射只对应 HDR→SDR） · GitHub Release `v0.1.4`（2026-12-17） · 安装包**未代码签名** · 完整边界见 [`limitations.md`](limitations.md)
+> **0.1.5** · 补丁版（HDR 预览保存：格式门控与最终域判定都取生效映射，保留 HDR 原件；全映射只对应 HDR→SDR） · GitHub Release `v0.1.5`（2026-12-17） · 安装包**未代码签名** · 完整边界见 [`limitations.md`](limitations.md)
 
 ## 为什么做它
 
@@ -35,7 +35,7 @@
 | 分组 | 能力 |
 |---|---|
 | 普通截屏 | **区域**（矩形 / 圆形 / 任意形状；`Shift` 锁正方形、正圆、45°）、**窗口**（悬停亮区 + 边框 / 标题，被遮挡也能截）、**全屏**（落点屏）；WGC → DXGI → GDI 三级降级；黑帧拦截 |
-| 快速截屏 | 连拍热键 `Shift+F2`：每按一次抓焦点屏整屏、连按连抓；不打开截图面板、不打断游戏 / 视频；抓帧与编码解耦；右上角 Toast 显示已存 / 保底 / 丢弃 / 失败；保存语义复用普通截屏管线；HDR 画面按设置同时保留 JXR / TIFF 原件 + PNG（SDR 内容只出 PNG） |
+| 快速截屏 | 连拍热键 `Shift+F2`：每按一次抓焦点屏整屏、连按连抓；不打开截图面板、不打断游戏 / 视频；抓帧与编码解耦；右上角 Toast 显示已存 / 保底 / 丢弃 / 失败；保存语义复用普通截屏管线；**独立「快速截屏 HDR 输出」格式设置（默认仅 PNG 省空间；勾选 JXR / TIFF 才保留 HDR 原件 + PNG；SDR 内容只出 PNG）** |
 | HDR 与导出 | 16-bit scRGB 捕获；WinRT Composition + D3D11 原生呈现；HDR / SDR 预览；映射档：全映射 / 全不映射 / 部分映射；PNG（8 / 16 bit）、JXR（f16）、TIFF（f32 / f16）；保存与复制同源 |
 | 标注与预览 | 9 种标注：矩形、椭圆、箭头、直线、画笔、橡皮擦、文字、高亮、马赛克；撤销 / 重做；样式面板；取色器；滚轮缩放、中键平移、双击复位；橡皮擦滚轮调大小 |
 | 多屏与窗口 | 落点屏 = 唤醒时光标所在屏；HDR + SDR 混合拓扑逐屏映射拼接；逐屏 DPI 补偿；DWM 圆角与遮挡适配 |
@@ -49,10 +49,10 @@
 
 ### 1. 安装 / 解压
 
-- **安装版**：`NanaShot-Setup-0.1.4-x64.exe`（推荐）——单 exe NSIS，装到 `%LOCALAPPDATA%\NanaShot`，含 `NanaShot.exe` + `hkswallow.exe` + `uninstall.exe`，无需管理员。
-- **便携版**：`NanaShot-0.1.4-windows-x64-portable.zip`——解压后运行 `NanaShot.exe`；**两个 exe 必须同目录**。
+- **安装版**：`NanaShot-Setup-0.1.5-x64.exe`（推荐）——单 exe NSIS，装到 `%LOCALAPPDATA%\NanaShot`，含 `NanaShot.exe` + `hkswallow.exe` + `uninstall.exe`，无需管理员。
+- **便携版**：`NanaShot-0.1.5-windows-x64-portable.zip`——解压后运行 `NanaShot.exe`；**两个 exe 必须同目录**。
 - **要求**：Windows 11；HDR 截图需系统「使用 HDR」开启；WebView2 Runtime（Windows 11 自带，缺失时安装器会联网安装）。
-- **未签名**：首次运行可能弹 SmartScreen「未知发布者」→「更多信息」→「仍要运行」；可用 Release 的 `SHA256SUMS.txt` 校验；被标记拦住时先 `Unblock-File .\NanaShot-Setup-0.1.4-x64.exe`。
+- **未签名**：首次运行可能弹 SmartScreen「未知发布者」→「更多信息」→「仍要运行」；可用 Release 的 `SHA256SUMS.txt` 校验；被标记拦住时先 `Unblock-File .\NanaShot-Setup-0.1.5-x64.exe`。
 
 ### 2. 装完先验两件事
 
@@ -74,7 +74,7 @@
 
 *普通截屏：框选界面——选区外压暗，选区保持原亮度。*
 
-**快速截屏**（连拍）：按 `Shift+F2`——每按一次抓一张焦点屏整屏，连按连抓；不打开截图面板、不抢焦点，游戏 / 视频不会被打断。保存目录与普通截屏相同；右上角 Toast 汇总「已存 / 保底 TIFF / 丢弃 / 失败」，焦点屏边缘同时闪一下快门光晕（绿=入队成功，暗红=失败）。连拍按格式分子文件夹可在设置开启。
+**快速截屏**（连拍）：按 `Shift+F2`——每按一次抓一张焦点屏整屏，连按连抓；不打开截图面板、不抢焦点，游戏 / 视频不会被打断。保存目录与普通截屏相同，但 **HDR 输出格式独立设置**（设置 → 保存 → 输出格式 →「快速截屏 HDR 输出」）：默认仅 PNG（省空间；JXR 约 80MB/张、TIFF f32 约 25MB+/张），需要 HDR 原件时勾选 JXR / TIFF（仅 HDR 内容生效；SDR 内容始终只 PNG）。右上角 Toast 汇总「已存 / 保底 TIFF / 丢弃 / 失败」，焦点屏边缘同时闪一下快门光晕（绿=入队成功，暗红=失败）。连拍按格式分子文件夹可在设置开启。
 
 <img src="docs/assets/readme-05-fast.webp" alt="快速截屏（连拍）：连续按 Shift+F2 后，屏幕边缘亮起淡青绿光晕，右上角 Toast 显示每批已存张数" width="720">
 

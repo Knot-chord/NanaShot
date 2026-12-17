@@ -99,6 +99,8 @@ interface SettingsShape {
   logDir: string;
   pngDepth: number;
   hdrFormats: { png: boolean; jxr: boolean; tiff: boolean };
+  /** 快速截屏（连拍）HDR 输出格式：独立于普通截图 hdrFormats；默认仅 PNG */
+  burstFormats: { png: boolean; jxr: boolean; tiff: boolean };
   tiffDepth: "f32" | "f16";
   toneMapping: "auto" | "bright" | "natural" | "custom";
   ev: number;
@@ -163,6 +165,7 @@ const settings = ref<SettingsShape>({
   logDir: "",
   pngDepth: 16,
   hdrFormats: { png: true, jxr: true, tiff: false },
+  burstFormats: { png: true, jxr: false, tiff: false },
   tiffDepth: "f32",
   toneMapping: "auto",
   ev: 0,
@@ -264,6 +267,14 @@ async function toggleHdrFormat(k: "png" | "jxr" | "tiff") {
   f[k] = !f[k];
   if (!f.png && !f.jxr && !f.tiff) f.png = true;
   await patchSettings({ hdrFormats: f });
+}
+
+/** 快速截屏（连拍）HDR 输出：与普通截图 hdrFormats 独立；至少一项（钳回 PNG）。 */
+async function toggleBurstFormat(k: "png" | "jxr" | "tiff") {
+  const f = { ...settings.value.burstFormats };
+  f[k] = !f[k];
+  if (!f.png && !f.jxr && !f.tiff) f.png = true;
+  await patchSettings({ burstFormats: f });
 }
 
 /** 查询环境 HDR 状态（挂载时 + 每次窗口获得焦点时——HDR 屏插拔/开关实时反映） */
@@ -2324,11 +2335,11 @@ onUnmounted(() => {
             <!-- HDR 内容输出多选：至少一项（取消最后一项钳回 PNG）；JXR 无 HDR 屏置灰 -->
             <div class="group-row">
               <div class="row-text">
-                <h2>HDR 内容输出</h2>
+                <h2>普通截图 HDR 输出</h2>
                 <p>
                   {{
                     anyHdr
-                      ? "普通截图与快速截屏共用。HDR 内容：保留 HDR 预览时出勾选的 JXR/TIFF + PNG；以 SDR 看且全映射时只 PNG；SDR 内容始终只 PNG"
+                      ? "仅普通截图/选区/全屏/窗口使用。HDR 内容：保留 HDR 预览时出勾选的 JXR/TIFF + PNG；以 SDR 看且全映射时只 PNG；SDR 内容始终只 PNG。快速截屏请在下方单独设置"
                       : "无 HDR 屏：当前环境只会产出 PNG（JXR 不可用，TIFF 可预先配置）"
                   }}
                 </p>
@@ -2354,11 +2365,42 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <!-- TIFF 位深二级项（HDR 内容输出勾选 TIFF 时显示） -->
-            <div v-if="settings.hdrFormats.tiff" class="group-row" :class="{ off: !anyHdr }">
+            <!-- 快速截屏（连拍）独立格式：连拍会快速放大磁盘占用（JXR 约 80MB/张），
+                 不与普通截图 hdrFormats 共用；默认只 PNG（省空间），用户可按需勾 JXR/TIFF。 -->
+            <div class="group-row">
               <div class="row-text">
-                <h2>TIFF 位深</h2>
-                <p>{{ anyHdr ? "scRGB 浮点位深：f32 通用性最强体积最大 / f16 体积减半（推荐）。局限：f16 在 Windows 照片里会被 WIC 强制转 16 位整数显示而整体提亮（文件本身无损，Photoshop/tev/Lightroom 原生直读正常），f32 在 Windows 照片原生直读正常——体积敏感选 f16、Windows 照片直接查看选 f32。PS-Windows 不支持 HDR 显示，高光偏紫属 PS 限制而非文件问题，可走 Camera Raw 滤镜查看" : "无 HDR 屏，此项不可用" }}</p>
+                <h2>快速截屏 HDR 输出</h2>
+                <p>
+                  {{
+                    anyHdr
+                      ? "仅 Shift+F2 快速截屏/连拍使用，与普通截图独立；默认只 PNG 省空间（JXR 约 80MB/张，TIFF f32 约 25MB+/张）；HDR 画面勾选 JXR/TIFF 才额外保留 HDR 原件，SDR 内容始终只 PNG"
+                      : "无 HDR 屏：快速截屏只会产出 PNG（JXR 不可用，TIFF 可预先配置）"
+                  }}
+                </p>
+              </div>
+              <div class="fmt-opts" role="group" aria-label="快速截屏 HDR 输出格式">
+                <button
+                  v-for="f in HDR_FORMATS"
+                  :key="f.key"
+                  class="fmt-chip"
+                  :class="{ on: settings.burstFormats[f.key] }"
+                  :aria-pressed="settings.burstFormats[f.key]"
+                  :disabled="f.key === 'jxr' && !anyHdr"
+                  @click="toggleBurstFormat(f.key)"
+                >
+                  <svg class="fmt-tick" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m4 12.5 5.2 5.2L20 6.5" />
+                  </svg>
+                  {{ f.label }}
+                </button>
+              </div>
+            </div>
+
+            <!-- TIFF 位深二级项（HDR 内容输出勾选 TIFF 时显示） -->
+            <div v-if="settings.hdrFormats.tiff || settings.burstFormats.tiff" class="group-row" :class="{ off: !anyHdr }">
+              <div class="row-text">
+                <h2>TIFF 位深（共用）</h2>
+                <p>{{ anyHdr ? "普通截图与快速截屏共用。scRGB 浮点位深：f32 通用性最强体积最大 / f16 体积减半（推荐）。局限：f16 在 Windows 照片里会被 WIC 强制转 16 位整数显示而整体提亮（文件本身无损，Photoshop/tev/Lightroom 原生直读正常），f32 在 Windows 照片原生直读正常——体积敏感选 f16、Windows 照片直接查看选 f32。PS-Windows 不支持 HDR 显示，高光偏紫属 PS 限制而非文件问题，可走 Camera Raw 滤镜查看" : "无 HDR 屏，此项不可用" }}</p>
               </div>
               <div class="seg" v-seg-pill>
                 <button
@@ -2376,7 +2418,7 @@ onUnmounted(() => {
               </div>
             </div>
             <p class="fmt-hint">
-              · HDR 内容输出仅在截到 HDR 内容时生效 · TIFF 位深仅在勾选 TIFF 时生效
+              · HDR 输出仅对 HDR 内容生效；普通截图与快速截屏格式各自独立，SDR 内容始终只 PNG · TIFF 位深共用，仅在任一 TIFF 勾选时显示
             </p>
           </div>
 

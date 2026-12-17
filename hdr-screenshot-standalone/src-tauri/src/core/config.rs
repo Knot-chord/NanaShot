@@ -164,6 +164,8 @@ pub struct Settings {
     pub png_depth: u8,
     /// HDR 保存格式多选（至少一项）
     pub hdr_formats: HdrFormats,
+    /// 快速截屏（连拍）HDR 输出格式（独立于普通截图 hdr_formats；默认仅 PNG 省空间）
+    pub burst_formats: HdrFormats,
     /// TIFF 位深（HDR 存档 IEEEFP：f32/f16）
     pub tiff_depth: TiffDepth,
     /// 色调映射模式（自动/明亮/自然/自定义）
@@ -215,6 +217,11 @@ impl Default for Settings {
             log_dir: String::new(),
             png_depth: 16,
             hdr_formats: HdrFormats::default(),
+            burst_formats: HdrFormats {
+                png: true,
+                jxr: false,
+                tiff: false,
+            },
             tiff_depth: TiffDepth::F32,
             tone_mapping: ToneMapping::Auto,
             ev: 0.0,
@@ -267,6 +274,7 @@ pub struct SettingsPatch {
     pub log_dir: Option<String>,
     pub png_depth: Option<u8>,
     pub hdr_formats: Option<HdrFormats>,
+    pub burst_formats: Option<HdrFormats>,
     pub tiff_depth: Option<TiffDepth>,
     pub tone_mapping: Option<ToneMapping>,
     pub ev: Option<f32>,
@@ -427,6 +435,18 @@ impl ConfigState {
             // 钳位：至少一项（多选 UI 取消最后一项时前端钳回 PNG；后端兑底防坏载荷）
             s.hdr_formats = if hdr_formats.any() {
                 hdr_formats
+            } else {
+                HdrFormats {
+                    png: true,
+                    jxr: false,
+                    tiff: false,
+                }
+            };
+        }
+        if let Some(burst_formats) = patch.burst_formats {
+            // 快速截屏独立格式：全不勾时钳回 PNG（默认省空间；与普通截图 hdr_formats 互不影响）。
+            s.burst_formats = if burst_formats.any() {
+                burst_formats
             } else {
                 HdrFormats {
                     png: true,
@@ -664,5 +684,15 @@ mod tests {
         assert_eq!(s.hotkey, "Shift+F1");
         assert_eq!(s.burst_hotkey, "Shift+F2");
         assert_eq!(s.emergency_hotkey, "Ctrl+Alt+Esc");
+    }
+
+    /// 快速截屏格式独立且默认只 PNG（普通截图的 hdrFormats 不变）。
+    #[test]
+    fn burst_formats_default_png_only() {
+        let s = Settings::default();
+        assert!(s.burst_formats.png);
+        assert!(!s.burst_formats.jxr);
+        assert!(!s.burst_formats.tiff);
+        assert!(s.hdr_formats.png && s.hdr_formats.jxr, "普通截图默认仍保留 PNG+JXR");
     }
 }

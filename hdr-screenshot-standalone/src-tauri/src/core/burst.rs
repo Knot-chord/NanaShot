@@ -109,7 +109,7 @@ struct Job {
     slot: usize,
     /// 焦点屏物理矩形（并集坐标系）；worker 用它重定位 `MonitorInfo` 并捕获。
     mon: Rect,
-    /// 设置快照（克隆，Send）：png_depth/hdr_formats/tiff_depth/save_dir/模板/光标。
+    /// 设置快照（克隆，Send）：png_depth/burst_formats/tiff_depth/save_dir/模板/光标。
     cfg: Settings,
     /// 名单匹配数据源（上层触发时算好；Step1 最小闭环可传空 → 走判定层兜底）。
     exes: Vec<String>,
@@ -305,7 +305,7 @@ pub fn on_burst_press(
         if cfg.organize_by_format && current_state() == BurstState::Dormant {
             match save::ensure_save_dir(&cfg.save_dir) {
                 Ok(root) => {
-                    if let Err(e) = save::precreate_burst_dirs(&root, cfg.hdr_formats, true) {
+                    if let Err(e) = save::precreate_burst_dirs(&root, cfg.burst_formats, true) {
                         crate::nlog_warn!("[burst-pool] 连拍分类目录预建失败（{e}）");
                     }
                 }
@@ -626,7 +626,7 @@ fn build_and_write(job: &Job, name: &str, frame: &CapturedFrame) -> Result<(usiz
     // HDR 域且勾选了 HDR 容器时输出勾选的 HDR 容器 + PNG；SDR 域只 PNG。
     // PNG 自身仍由 build_gated_from_raw 按默认色调映射生成，不受这里影响。
     // （旧实现 HDR 内容→全映射→只 PNG，导致快速截屏永远没有 HDR 格式。）
-    let containers = crate::core::display::SaveFormats::from(job.cfg.hdr_formats);
+    let containers = crate::core::display::SaveFormats::from(job.cfg.burst_formats);
     let (kind, _) =
         save::gated_kind_core(&frame.data, x, y, w, h, &job.exes, Some(&job.cfg), false);
     let mapping_tier = crate::core::display::MapMode::None;

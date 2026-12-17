@@ -681,6 +681,18 @@ Assert-True "分类规则 subfolderTemplate 被 update_settings 应用并落盘"
    $cfgRaw.Contains('s.subfolder_template = subfolder_template;') -and
    $settingsVue.Contains('void patchSettings({ subfolderTemplate: v });'))
 
+# 53) 快速截屏（连拍）保存格式独立设置：默认 PNG-only（省空间）；普通截图 hdrFormats 不受影响；
+#     连拍 worker 只读 burst_formats（预建目录/格式门控/编码），设置页有独立多选。
+Assert-True "快速截屏使用独立 burstFormats（默认只 PNG，普通截图格式不受影响）" `
+  ($cfgRaw.Contains('pub burst_formats: HdrFormats,') -and
+   $cfgRaw.Contains('if let Some(burst_formats) = patch.burst_formats {') -and
+   $cfgRaw.Contains('s.burst_formats = if burst_formats.any() {') -and
+   $burstRaw.Contains('precreate_burst_dirs(&root, cfg.burst_formats, true)') -and
+   $burstRaw.Contains('SaveFormats::from(job.cfg.burst_formats)') -and
+   -not $burstRaw.Contains('job.cfg.hdr_formats') -and
+   $settingsVue.Contains('toggleBurstFormat(') -and
+   $settingsVue.Contains('settings.burstFormats[f.key]'))
+
 ""
 "结果: $checks 条断言，$fail 条失败"
 if ($fail -gt 0) { exit 1 }
