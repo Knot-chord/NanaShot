@@ -4,6 +4,24 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.4 — 快速截屏 HDR 输出 + 设置分类规则落盘（2026-12-17）
+
+> **状态**：本地构建并验证；GitHub Release `v0.1.4`（安装包未代码签名）。0.1.1–0.1.3 的修复全部包含。
+
+### 修复
+
+- **快速截屏（Shift+F2）HDR 内容仍只 PNG**：`final_domain_from_frame` 走 `domain_base(raw,…,overrides=None)` → `merge_domain_base` 按 `base_kind=Hdr` 的默认档又把它全映射成 SDR → 判域 Sdr → 只 PNG。新增 `domain_base_no_map()`，逐屏显式 `mapping=(false,false)`，把 raw/sdr_gain 写回判定底图（不钳 1）；连拍全不映射 + 域判定现在真正能输出勾选的 JXR/TIFF + PNG（SDR 内容仍只 PNG，因为域 Sdr）。
+- **设置 → 保存 → 分类规则标签点击没反应 / 输入不落盘**：`SettingsPatch.subfolder_template` 有字段但 `ConfigState::update()` 漏了消费；patch 被忽略，回读把输入框重置为空。已补 `if let Some(subfolder_template) = patch.subfolder_template { s.subfolder_template = … }`，按日期 / 按应用 / 日期+应用 / 清空现在立即写入并持久化（快速截屏的分类子文件夹也随此生效）。
+- 设置页保存的「HDR 内容输出」文案更新：普通截图与快速截屏共用；HDR 内容在 HDR 预览下出勾选的 JXR/TIFF + PNG；以 SDR 看 + 全映射只 PNG；SDR 内容始终只 PNG。
+
+### 验证
+
+- 单测新增 `no_map_domain_base_restores_raw_over_sdr`；守卫 #51 扩展检查 `domain_base_no_map`；新增守卫 #52 锁 `subfolder_template` 被 update 应用。
+- `verify-all.ps1`（应用 0.1.4）全过：vue-tsc / screen-ui 15 / check-motion 8 / check-known-defects **62** / clippy `-D warnings` / cargo test **292 passed / 25 ignored** / GPU smoke 25 / build。
+- 运行验证：0.1.4 本机启动；设置 → 保存 → 分类规则「按日期」点击后输入框立即变为 `{日期}` 且 `subfolderTemplate` 落盘；「清空」同样立即生效并持久化。快速截屏本机当前为 SDR 画面（纯 SDR → 仅 PNG 的正确分支）；HDR 连拍域判定底图由 `no_map_domain_base_restores_raw_over_sdr` 单测及守卫覆盖。0.1.4 silent 安装 → 启动/单实例 → 生成安装目录 `logs/` → 卸载后安装目录（含日志）删除，通过。
+
+---
+
 ## 0.1.3 — 修正最终域判定仍按 PNG 映射底图（2026-12-17）
 
 > **状态**：本地构建并验证；GitHub Release `v0.1.3`（安装包未代码签名）。0.1.1/0.1.2 的修复全部包含。

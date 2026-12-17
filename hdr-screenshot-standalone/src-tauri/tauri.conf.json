@@ -1,6 +1,6 @@
 {
   "productName": "NanaShot",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "identifier": "com.nanashot.screenshot",
   "build": {
     "beforeDevCommand": "node scripts/dev-vite.mjs",

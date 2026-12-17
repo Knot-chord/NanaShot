@@ -459,6 +459,9 @@ impl ConfigState {
         if let Some(filename_template) = patch.filename_template {
             s.filename_template = filename_template;
         }
+        if let Some(subfolder_template) = patch.subfolder_template {
+            s.subfolder_template = subfolder_template;
+        }
         if let Some(inv_whitelist) = patch.inv_whitelist {
             // 只存 exe 文件名（安全边界 7.5：不存路径）；空 exe 条目滤除；别名归一
             s.inv_whitelist = inv_whitelist

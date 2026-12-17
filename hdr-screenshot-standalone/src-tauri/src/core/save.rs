@@ -740,6 +740,58 @@ fn domain_base(
     out
 }
 
+/// 全不映射域的判定底图：逐屏显式 `mapped=false`（不靠 base_kind 的默认档兜底）。
+/// 连拍/快速截屏没有用户 M 档，统一按全不映射 + 最终域判定；若像旧实现那样传
+/// overrides=None，`merge_domain_base` 会按 `base_kind=Hdr` 的默认档重新映射成
+/// SDR，HDR 画面就会被误判 SDR → 永远只出 PNG（2026-12-17 用户反馈）。
+fn domain_base_no_map(
+    raw: &CapturedFrame,
+    x: i32,
+    y: i32,
+    adj: &ToneAdj,
+    base_kind: FrameKind,
+) -> Vec<half::f16> {
+    let mut out = crate::core::snapshot::map_blocks_to_linear(
+        &raw.data,
+        raw.width,
+        raw.height,
+        x,
+        y,
+        adj,
+        Some(base_kind),
+        None,
+    );
+    let facts: Vec<DomainScreenFact> = enumerate()
+        .iter()
+        .map(|m| DomainScreenFact {
+            x: m.rect.x,
+            y: m.rect.y,
+            w: m.rect.width,
+            h: m.rect.height,
+            hdr: m.hdr.is_hdr,
+            sdr_gain: if m.hdr.is_hdr {
+                sdr_gain(m.hdr.sdr_white_nits)
+            } else {
+                1.0
+            },
+            // 显式全不映射：merge_domain_base 把 raw/sdr_gain 写回底图（不钳 1）。
+            mapping: Some((false, false)),
+        })
+        .collect();
+    merge_domain_base(
+        &mut out,
+        &raw.data,
+        raw.width as usize,
+        raw.height as usize,
+        x,
+        y,
+        Some(base_kind),
+        &facts,
+        None,
+    );
+    out
+}
+
 /// 归一域底图（SDR 白=1）+ 标注合成 + 选区 alpha → 逐像素 over_sdr 判定。
 /// 标注按 UI SDR 记号 anchor=1.0 合成，`cap=false`：标注自身亮度/色域可超 SDR；
 /// 不透明 SDR 标注覆盖的 HDR 像素按合成结果自然不计，半透明看 α 混合后的像素。
@@ -868,8 +920,8 @@ pub fn final_domain(
     domain_verdict(base, raw.width, raw.height, els, Some(raw))
 }
 
-/// 整帧原始数据（连拍：无形状/无标注）的最终域判定：按默认 M 档（base_kind，
-/// 连拍由 L2 默认档给出，与 `build_gated_from_raw` 的 PNG 映射同源）构造底图，
+/// 整帧原始数据（连拍：无形状/无标注）的最终域判定：按**全不映射**构造 raw 底图
+/// （与 `burst::build_and_write` 的格式档位一致；不按 base_kind 默认全映射），
 /// 再走与保存相同的标注合成 + 选区 alpha + over_sdr。
 pub fn final_domain_from_frame(
     raw: &CapturedFrame,
@@ -880,7 +932,7 @@ pub fn final_domain_from_frame(
     anno_els: Option<&[crate::anno_d2d::AnnoEl]>,
 ) -> Result<FinalDomain, String> {
     let els = anno_els.unwrap_or(&[]);
-    let base = domain_base(raw, x, y, adj, Some(base_kind), None, None);
+    let base = domain_base_no_map(raw, x, y, adj, base_kind);
     domain_verdict(base, raw.width, raw.height, els, Some(raw))
 }
 
@@ -2500,6 +2552,37 @@ mod tests {
         let effective = plan.effective_screen_overrides();
         assert_eq!(effective[0].mapped, Some(false));
         assert!(!effective[0].partial);
+    }
+
+    /// 全不映射的域判定底图必须把 raw/sdr_gain 写回：即使 PNG/基准 base 是映射后的
+    /// SDR，全不映射区也保留 >1 的 HDR 像素供 over_sdr 判域（连拍/快速截屏修复核心）。
+    #[test]
+    fn no_map_domain_base_restores_raw_over_sdr() {
+        let mut mapped: Vec<half::f16> = vec![half::f16::from_f32(0.5); 16];
+        let raw: Vec<half::f16> = vec![half::f16::from_f32(6.0); 16];
+        let screens = vec![DomainScreenFact {
+            x: 0,
+            y: 0,
+            w: 2,
+            h: 2,
+            hdr: true,
+            sdr_gain: 3.0,
+            mapping: Some((false, false)),
+        }];
+        merge_domain_base(
+            &mut mapped,
+            &raw,
+            2,
+            2,
+            0,
+            0,
+            Some(FrameKind::Hdr),
+            &screens,
+            None,
+        );
+        let v = mapped[0].to_f32();
+        assert!((v - 2.0).abs() < 0.01, "raw 6.0 / 白点 3.0 = 2.0，得到 {v}");
+        assert!(over_sdr([v, v, v], 1.0), "全不映射底图保留 >SDR 白 → 判 HDR");
     }
 
     /// R4：像素链 base kind 只由 plan.png_mapped 决定（保存层不再跑内容识别）；

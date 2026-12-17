@@ -666,9 +666,20 @@ Assert-True "保存格式 F 只取生效映射档（HDR 预览/SDR 内容不映�
    $saveRaw.Contains('if s.mapping_effective {') -and
    $saveRaw.Contains('fn effective_screen_overrides(&self)') -and
    $saveRaw.Contains('let overrides = plan.effective_screen_overrides();') -and
+   $saveRaw.Contains('fn domain_base_no_map(') -and
+   $saveRaw.Contains('mapping: Some((false, false))') -and
    $saveRaw.Contains('#[serde(default = "default_mapping_effective")]') -and
    $flowRaw.Contains('mappingEffective: s.mappingEffective') -and
    -not ($dispRaw -match 'mapping_tier_of\(out\.iter\(\)\.map\(\|s\| s\.mapping\)\)'))
+
+# 52) 设置「保存 → 分类规则」标签/输入必须真正落盘：SettingsPatch 有 subfolder_template，
+#     ConfigState::update 必须消费它（2026-12-17 用户反馈标签点击没反应）。
+$cfgRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $tauri "core\config.rs")
+$settingsVue = Get-Content -Raw -Encoding UTF8 (Join-Path $src "windows\SettingsWindow.vue")
+Assert-True "分类规则 subfolderTemplate 被 update_settings 应用并落盘" `
+  ($cfgRaw.Contains('if let Some(subfolder_template) = patch.subfolder_template {') -and
+   $cfgRaw.Contains('s.subfolder_template = subfolder_template;') -and
+   $settingsVue.Contains('void patchSettings({ subfolderTemplate: v });'))
 
 ""
 "结果: $checks 条断言，$fail 条失败"

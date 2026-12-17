@@ -5,10 +5,10 @@
 ![Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078D6?style=flat-square)
 ![HDR](https://img.shields.io/badge/HDR-scRGB%20FP16-0f9d58?style=flat-square)
 ![Tauri 2 + Vue 3](https://img.shields.io/badge/Tauri%202%20%2B%20Vue%203-2f7d74?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.1.3-blue?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.1.4-blue?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)
 
-> **0.1.3** · 补丁版（HDR 预览保存：格式门控与最终域判定都取生效映射，保留 HDR 原件；全映射只对应 HDR→SDR） · GitHub Release `v0.1.3`（2026-12-17） · 安装包**未代码签名** · 完整边界见 [`limitations.md`](limitations.md)
+> **0.1.4** · 补丁版（HDR 预览保存：格式门控与最终域判定都取生效映射，保留 HDR 原件；全映射只对应 HDR→SDR） · GitHub Release `v0.1.4`（2026-12-17） · 安装包**未代码签名** · 完整边界见 [`limitations.md`](limitations.md)
 
 ## 为什么做它
 
@@ -49,10 +49,10 @@
 
 ### 1. 安装 / 解压
 
-- **安装版**：`NanaShot-Setup-0.1.3-x64.exe`（推荐）——单 exe NSIS，装到 `%LOCALAPPDATA%\NanaShot`，含 `NanaShot.exe` + `hkswallow.exe` + `uninstall.exe`，无需管理员。
-- **便携版**：`NanaShot-0.1.3-windows-x64-portable.zip`——解压后运行 `NanaShot.exe`；**两个 exe 必须同目录**。
+- **安装版**：`NanaShot-Setup-0.1.4-x64.exe`（推荐）——单 exe NSIS，装到 `%LOCALAPPDATA%\NanaShot`，含 `NanaShot.exe` + `hkswallow.exe` + `uninstall.exe`，无需管理员。
+- **便携版**：`NanaShot-0.1.4-windows-x64-portable.zip`——解压后运行 `NanaShot.exe`；**两个 exe 必须同目录**。
 - **要求**：Windows 11；HDR 截图需系统「使用 HDR」开启；WebView2 Runtime（Windows 11 自带，缺失时安装器会联网安装）。
-- **未签名**：首次运行可能弹 SmartScreen「未知发布者」→「更多信息」→「仍要运行」；可用 Release 的 `SHA256SUMS.txt` 校验；被标记拦住时先 `Unblock-File .\NanaShot-Setup-0.1.3-x64.exe`。
+- **未签名**：首次运行可能弹 SmartScreen「未知发布者」→「更多信息」→「仍要运行」；可用 Release 的 `SHA256SUMS.txt` 校验；被标记拦住时先 `Unblock-File .\NanaShot-Setup-0.1.4-x64.exe`。
 
 ### 2. 装完先验两件事
 

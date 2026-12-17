@@ -2328,7 +2328,7 @@ onUnmounted(() => {
                 <p>
                   {{
                     anyHdr
-                      ? "PNG=映射后 SDR；JXR/TIFF=原始底片。输出跟随映射档：全映射只 PNG；全不映射在最终图超 SDR 时出勾选 HDR 格式；部分映射出 HDR+PNG"
+                      ? "普通截图与快速截屏共用。HDR 内容：保留 HDR 预览时出勾选的 JXR/TIFF + PNG；以 SDR 看且全映射时只 PNG；SDR 内容始终只 PNG"
                       : "无 HDR 屏：当前环境只会产出 PNG（JXR 不可用，TIFF 可预先配置）"
                   }}
                 </p>

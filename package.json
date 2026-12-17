@@ -1,7 +1,7 @@
 {
   "name": "nanashot-code",
   "private": true,
-  "version": "0.1.3",
+  "version": "0.1.4",
   "type": "module",
   "description": "NanaShot 代码 workspace 根（pnpm workspace + git 仓库根）：hdr-screenshot-standalone 独立截图应用（shared/ui 已退役删除）",
   "scripts": {
