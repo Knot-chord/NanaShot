@@ -599,6 +599,59 @@ pub fn is_admin() -> bool {
     crate::core::sys::admin::is_elevated()
 }
 
+/// 设置页文件命名实时预览（示例窗口上下文）：与真实保存同一渲染核心；纯计算、无落盘。
+#[tauri::command]
+pub fn preview_filename(
+    template: String,
+) -> String {
+    crate::core::save::preview_filename(&template)
+}
+
+/// 设置页「提权重启」：以当前 exe 通过 UAC (ShellExecuteW runas) 启动一个带
+/// `--elevate-relaunch <当前pid>` 的新进程；新进程等待旧进程退出（释放单实例
+/// 互斥体）后再进入正常启动链。授权成功后本命令返回前会安排旧进程优雅退出；
+/// 用户取消 UAC → Err，旧进程继续运行（设置/截图会话不丢）。
+#[tauri::command]
+pub fn restart_as_admin(app: tauri::AppHandle) -> Result<(), String> {
+    if crate::core::sys::admin::is_elevated() {
+        return Err("当前已是管理员权限，无需提权重启".to_string());
+    }
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let exe = std::env::current_exe().map_err(|e| format!("取当前 exe 路径失败: {e}"))?;
+    let exe_wide: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+    let pid = std::process::id();
+    let params = format!("--elevate-relaunch {pid}");
+    let params_wide: Vec<u16> = params.encode_utf16().chain(Some(0)).collect();
+    let ret = unsafe {
+        ShellExecuteW(
+            None,
+            w!("runas"),
+            PCWSTR(exe_wide.as_ptr()),
+            PCWSTR(params_wide.as_ptr()),
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    if (ret.0 as isize) <= 32 {
+        return Err(format!(
+            "UAC 提权已取消或启动失败（ShellExecuteW 返回 {}）",
+            ret.0 as isize
+        ));
+    }
+    crate::nlog!("[admin] 提权重启已受理（旧 pid={pid}）→ 新实例等待旧进程退出后启动");
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        // 给前端一点时间显示“正在提权重启…”反馈；随后优雅退出旧实例释放单实例互斥体。
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        app2.exit(0);
+    });
+    Ok(())
+}
+
 /// 开机自启状态查询（v9.0 2.1，设置页「开机自启」开关）：计划任务存在且
 /// 启用（None = 不存在）。schtasks 子进程 + COM 连接约百 ms 级——
 /// spawn_blocking 防阻塞（UAC 提权后前端轮询状态落地也走本命令）。

@@ -1,9 +1,9 @@
 # NanaShot · 技术文档（深度参考）
 
-> **这是什么**：Windows 11 HDR 截图工具的现行技术文档主入口 / 文档总地图。代码与文档同在当前仓库 `baseline/p4` 分支（2026-12-17，0.1.5 补丁）；逻辑主线为 `refactor/logic @ c93b709`（保存格式、WinRT 呈现层与 hover/性能/预览交互等收口后），其上完成 NanaShot 改名、默认热键 `Shift+F1`、图标定稿、0.1.0 发布与 0.1.5 修复。
+> **这是什么**：Windows 11 HDR 截图工具的现行技术文档主入口 / 文档总地图。代码与文档同在当前仓库 `baseline/p4` 分支（2026-12-17，0.1.6 补丁）；逻辑主线为 `refactor/logic @ c93b709`（保存格式、WinRT 呈现层与 hover/性能/预览交互等收口后），其上完成 NanaShot 改名、默认热键 `Shift+F1`、图标定稿、0.1.0 发布与 0.1.6 修复。
 > **与根 README 的分工**：根 [`README.md`](../README.md) = **最短上手路径**（为什么做它 → 给谁用 → 功能清单 → 怎么用 → 原理 → 注意事项/限制 → 排障 → 开发/文档/许可）；本文件 = **文档总地图**，逐篇说明“它是干什么的、读它解决什么问题”，并给深度阅读/排障路径。细节只在对应文档写一次，这里不重复。
 > **权威顺序**：产品规则（设计裁定） → [`1-产品与设计/04-消费端逻辑规格.md`](1-产品与设计/04-消费端逻辑规格.md)（唯一逻辑依据）；实现现状 → 应用代码；两者冲突记为缺陷，不用代码反推逻辑。旧目录文档已整体移入 [`5-历史/旧版/`](5-历史/旧版/README.md)，**仅作历史，不再维护**。
-> **产品与版本**：产品名 **NanaShot**；设计风格名 **Nahida 设计风格**（风格名，不随产品改名）。当前发布版本 **0.1.5**（0.1.0 首个公开发布版 + 2026-12-17 补丁；内部迭代 12.7.0 收口）；发布物（`NanaShot-Setup-0.1.5-x64.exe`、`NanaShot.exe`、`NanaShot-0.1.5-windows-x64-portable.zip`、`%LOCALAPPDATA%\NanaShot`）与三处版本号已按 NanaShot/0.1.5 对齐，**已发布 GitHub Release v0.1.5（安装包未签名）**。内部命名（Cargo `nanashot`/`nanashot_lib`、npm `@nanashot/hdr-screenshot-standalone`、`identifier` `com.nanashot.screenshot`、单实例互斥体 `Global\NanaShot.SingleInstance`）已于 2026-12-16 统一为 NanaShot；旧设置已本地迁移。
+> **产品与版本**：产品名 **NanaShot**；设计风格名 **Nahida 设计风格**（风格名，不随产品改名）。当前发布版本 **0.1.6**（0.1.0 首个公开发布版 + 2026-12-17 补丁；内部迭代 12.7.0 收口）；发布物（`NanaShot-Setup-0.1.6-x64.exe`、`NanaShot.exe`、`NanaShot-0.1.6-windows-x64-portable.zip`、`%LOCALAPPDATA%\NanaShot`）与三处版本号已按 NanaShot/0.1.6 对齐，**已发布 GitHub Release v0.1.6（安装包未签名）**。内部命名（Cargo `nanashot`/`nanashot_lib`、npm `@nanashot/hdr-screenshot-standalone`、`identifier` `com.nanashot.screenshot`、单实例互斥体 `Global\NanaShot.SingleInstance`）已于 2026-12-16 统一为 NanaShot；旧设置已本地迁移。
 > **状态标记**：`【已实现】` 代码存在且默认生效；`【门禁】` 有自动测试/守卫守护；`【已知限制】` 仅记录或本机无法验证；`【规划】` 未实现；`【已废】` 已明确不做/已删除。未实机验证的结论一律写“待实机”，不写“完成”。
 
 ---
@@ -13,7 +13,7 @@
 **Windows 11 上的 HDR 截图工具，卖点是 HDR 全链路正确**：以 scRGB 线性 FP16 捕获（WGC → DXGI → GDI 三级降级），在 **WinRT `Windows.UI.Composition` + D3D11 原生层**上以真实亮度呈现（WebView2 只做 UI），导出 PNG（SDR）/ JXR（原始 FP16）/ TIFF（浮点 scRGB）。保存格式跟随映射档（已定稿）。
 
 - **技术栈**：Tauri 2 + Rust（Win32 / D3D11 / Direct2D / DirectWrite / WinRT Composition）+ Vue 3 + TypeScript。
-- **版本**：`0.1.5`（内部迭代 `12.7.0` 收口；`package.json` / `Cargo.toml` / `tauri.conf.json` 三处一致）。**首个公开发布版 0.1.0（2026-12-16）；当前补丁 0.1.5（2026-12-17），已发布 GitHub Release `v0.1.5`（仓库 `Knot-chord/NanaShot`）**。
+- **版本**：`0.1.6`（内部迭代 `12.7.0` 收口；`package.json` / `Cargo.toml` / `tauri.conf.json` 三处一致）。**首个公开发布版 0.1.0（2026-12-16）；当前补丁 0.1.6（2026-12-17），已发布 GitHub Release `v0.1.6`（仓库 `Knot-chord/NanaShot`）**。
 - **商业形态**：个人兴趣项目；发布物为单 exe NSIS 安装包 + 便携 zip（主程序 + `hkswallow.exe`）；未接入代码签名。
 - **规模（2026-12-16，HEAD `a32ed65`，`Measure-Object -Line` 口径）**：Rust 56 文件 / 50,240 行（含 `bin/hkswallow.rs` 252 行）；前端 46 个 ts/vue 文件 / 18,786 行。命令 **74 个**（定义 = 注册，集合一致）。
 - **状态**：保存格式、WinRT 呈现、hover/性能与预览交互等主线已实机验收（2026-12-16；窗口确认亮区保持、变换型边框、半透明标注光晕与预览平移/缩放等专项已确认通过）。自由形极端复杂度虚线抽搐仅记录、不适配；唤醒固定开销只记录。

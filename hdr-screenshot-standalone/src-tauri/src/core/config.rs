@@ -180,7 +180,7 @@ pub struct Settings {
     pub shadows: f32,
     /// 高光压缩（3.4c·仅自定义档生效；0 = 无调整，范围 -1~1）
     pub highlights: f32,
-    /// 文件名模板（含变量；空串回退默认 {日期}_{时间}_{序号}）
+    /// 文件名模板（含变量；空串回退默认 屏幕截图_日期_时间，不带模式）
     pub filename_template: String,
     /// 保存子目录模板（空 = 平铺；变量与文件名模板同一套，可含 / 分层）
     pub subfolder_template: String,
@@ -229,7 +229,7 @@ impl Default for Settings {
             saturation: 1.0,
             shadows: 0.0,
             highlights: 0.0,
-            filename_template: "{日期}_{时间}_{序号}".to_string(),
+            filename_template: "屏幕截图_{日期}_{时间}".to_string(),
             subfolder_template: String::new(),
             inv_whitelist: Vec::new(),
             inv_blacklist: Vec::new(),

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
  * 设置窗口（v9.0 设置系统与双管线收敛 2026-10-21）：三标签页——
- * 「截图」（全局热键 / 包含鼠标指针 / 截图完成后 / 开机自启）、
+ * 「截图」（全局热键 / 包含鼠标指针 / 截图完成后）、
  * 「处理」（色调映射卡片：模式四档 + 自定义档 EV/暗部/高光/对比度/饱和度五滑杆
  *   + 样本预览区（仅自定义档）；按应用映射卡片展开映射/不映射/候选清单）、
  * 「保存」（输出格式 / 图片保存（位置+文件名））、
- * 「系统」（统一强制退出（应急解套）热键 / 日志（位置+查看+清除））。
+ * 「系统」（运行权限 / 开机自启 / 统一强制退出（应急解套）热键 / 日志（位置+查看+清除））。
  * 全部设置真实生效、改即生效（无确定按钮）、即时落盘（后端 ConfigState）。
  *
  * HDR 相关项（HDR 输出 / 色调映射）在纯 SDR 环境灰色禁用（get_hdr_status）
@@ -35,9 +35,15 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { flog } from "../flog";
 import { parseTexturePacket, PreviewGL, type PreviewTexture } from "../webglPreview";
 import NoticeHost from "../components/NoticeHost.vue";
+import TemplateEditor from "./components/TemplateEditor.vue";
 import { notify, setNoticeReady } from "../notice";
 import { createLatestSink } from "./sync/latest";
 import { Motion, vSegPill } from "../motion";
+import { installHoverTip } from "../hoverTip";
+
+// 悬停提示与标记界面共用同一套自定义 tooltip（900ms、样式、上/下翻转）。
+const disposeHoverTip = installHoverTip();
+onUnmounted(() => disposeHoverTip());
 
 const tab = ref<"截图" | "处理" | "保存" | "系统">("截图");
 
@@ -125,36 +131,20 @@ interface SettingsShape {
   /** 连拍按格式分子文件夹（Part B）：true = save_dir/{PNG,JXR,TIFF,保底}/；false（默认）= 平铺。仅连拍生效 */
   organizeByFormat: boolean;
 }
-const tplInput = ref<HTMLInputElement | null>(null);
-const subdirInput = ref<HTMLInputElement | null>(null);
-/** 子目录预设：只是模板片段，用户仍可直接编辑 */
-function setSubdir(v: string) {
-  settings.value.subfolderTemplate = v;
-  void patchSettings({ subfolderTemplate: v });
-  requestAnimationFrame(() => subdirInput.value?.focus());
+/** 命名/分类模板共用变量表（与后端 render_name_template 的 14 个内置键一致）。 */
+const NAME_TOKENS = [
+  { key: "日期" }, { key: "时间" }, { key: "年" }, { key: "月" }, { key: "日" },
+  { key: "时" }, { key: "分" }, { key: "秒" },
+  { key: "应用名" }, { key: "窗口标题" }, { key: "显示器名" }, { key: "屏幕" },
+  { key: "模式", hint: "区域 / 窗口 / 全屏 / 连拍兜底" },
+  { key: "序号", hint: "当前为空；落盘重名时由文件系统兜底追加 _2/_3" },
+];
+async function commitFilenameTemplate(v: string) {
+  await patchSettings({ filenameTemplate: v });
 }
-async function onSubdirCommit(e: Event) {
-  const v = (e.target as HTMLInputElement).value;
-  if (v !== settings.value.subfolderTemplate) {
-    await patchSettings({ subfolderTemplate: v });
-  }
+async function commitSubfolderTemplate(v: string) {
+  await patchSettings({ subfolderTemplate: v });
 }
-/** 文件名模板快捷标签（与后端 build_filename 变量表一致） */
-const TPL_TAGS = ["{日期}", "{时间}", "{应用名}", "{窗口标题}", "{模式}", "{序号}"] as const;
-function insertTplTag(tag: string) {
-  const el = tplInput.value;
-  const cur = settings.value.filenameTemplate;
-  const s = el?.selectionStart ?? cur.length;
-  const e = el?.selectionEnd ?? cur.length;
-  const next = cur.slice(0, s) + tag + cur.slice(e);
-  settings.value.filenameTemplate = next;
-  requestAnimationFrame(() => {
-    el?.focus();
-    el?.setSelectionRange(s + tag.length, s + tag.length);
-  });
-  void patchSettings({ filenameTemplate: next });
-}
-
 const settings = ref<SettingsShape>({
   hotkey: "Shift+F1",
   burstHotkey: "Shift+F2",
@@ -173,7 +163,7 @@ const settings = ref<SettingsShape>({
   saturation: 1,
   shadows: 0,
   highlights: 0,
-  filenameTemplate: "{日期}_{时间}_{序号}",
+  filenameTemplate: "屏幕截图_{日期}_{时间}",
   subfolderTemplate: "",
   invWhitelist: [],
   invBlacklist: [],
@@ -184,9 +174,55 @@ const settings = ref<SettingsShape>({
 /** 环境是否有 HDR 屏：无 HDR 屏时输出页 HDR 相关项灰色禁用 */
 const anyHdr = ref(true);
 
+/** 文件命名实时预览（示例上下文）：由后端同一渲染核心计算，随模板本地变化防抖刷新。
+ * 输入中即时更新，不依赖失焦提交；响应序号防旧请求覆盖新值。 */
+const filenamePreview = ref("…");
+let filenamePreviewSeq = 0;
+let filenamePreviewTimer: number | null = null;
+async function refreshFilenamePreview() {
+  const seq = ++filenamePreviewSeq;
+  const s = settings.value;
+  try {
+    const p = await invoke<string>("preview_filename", { template: s.filenameTemplate });
+    if (seq === filenamePreviewSeq) filenamePreview.value = p;
+  } catch (e) {
+    if (seq === filenamePreviewSeq) filenamePreview.value = "…";
+    flog(`[settings] 文件名预览失败: ${String(e)}`, "error");
+  }
+}
+function scheduleFilenamePreview() {
+  if (filenamePreviewTimer !== null) window.clearTimeout(filenamePreviewTimer);
+  filenamePreviewTimer = window.setTimeout(() => {
+    filenamePreviewTimer = null;
+    void refreshFilenamePreview();
+  }, 120);
+}
+watch(
+  () => settings.value.filenameTemplate,
+  () => scheduleFilenamePreview(),
+  { immediate: true }
+);
+onUnmounted(() => {
+  if (filenamePreviewTimer !== null) window.clearTimeout(filenamePreviewTimer);
+});
+
 /** 当前进程是否已以管理员权限运行（后端 is_admin）：已提升则按钮禁用 +
  * 文案提示已处于该状态（幂等语义——已是管理员无需再提权重启） */
 const isAdmin = ref(false);
+/** 提权重启进行中（UAC 等待期间防重复点击；用户取消后复位） */
+const restarting = ref(false);
+async function restartAsAdmin() {
+  if (isAdmin.value || restarting.value) return;
+  restarting.value = true;
+  try {
+    await invoke("restart_as_admin");
+    showNotice("已发起提权，请在 UAC 中确认后自动重启…");
+  } catch (e) {
+    restarting.value = false;
+    flog(`[settings] 提权重启失败: ${String(e)}`, "error", { source: "settings", code: "admin.restart.failed" });
+    showError("提权重启失败", String(e));
+  }
+}
 
 /** HDR 内容输出多选（顺序 = 显示顺序；`.on` 仍表示多选状态） */
 const HDR_FORMATS = [
@@ -246,18 +282,26 @@ function showError(text: string, detail?: string, code?: string) {
 }
 
 /** partial 更新设置（改即生效无确定按钮）：后端合并落盘并回读完整设置；
- * 回读后同步五滑杆本地值（以后端为准）。 */
-async function patchSettings(patch: Partial<SettingsShape>) {
-  try {
-    settings.value = await invoke<SettingsShape>("update_settings", { patch });
-    syncSliders();
-    // v9.0 P4 预览刷新修复：任何参数变更（模式切换/五滑杆落盘）后推预览重渲——
-    // 旧实现仅 settings-shown/onMounted 推一次，滑杆/模式变更预览不跟随（用户反馈）
-    pushPreviewParams();
-  } catch (e) {
-    flog(`[settings] 更新设置失败: ${String(e)}`, "error", { source: "settings", code: "settings.update.failed" });
-    showError("保存失败", String(e), "settings.update.failed");
-  }
+ * 回读后同步五滑杆本地值（以后端为准）。
+ * 串行队列：模板失焦提交与按钮点击可能几乎同时发两个 patch；并发回读若乱序，旧的
+ * 完整设置会覆盖新状态（表现为“刚改的又跳回去”）。按发送顺序串行执行 + 回读，
+ * 保证最后一次修改生效。 */
+let patchQueue: Promise<void> = Promise.resolve();
+function patchSettings(patch: Partial<SettingsShape>): Promise<void> {
+  const run = async () => {
+    try {
+      settings.value = await invoke<SettingsShape>("update_settings", { patch });
+      syncSliders();
+      // v9.0 P4 预览刷新修复：任何参数变更（模式切换/五滑杆落盘）后推预览重渲——
+      // 旧实现仅 settings-shown/onMounted 推一次，滑杆/模式变更预览不跟随（用户反馈）
+      pushPreviewParams();
+    } catch (e) {
+      flog(`[settings] 更新设置失败: ${String(e)}`, "error", { source: "settings", code: "settings.update.failed" });
+      showError("保存失败", String(e), "settings.update.failed");
+    }
+  };
+  patchQueue = patchQueue.then(run, run);
+  return patchQueue;
 }
 
 /** HDR 保存多选开关（批10）：取消最后一项时钳回 PNG（至少一项，与后端
@@ -286,13 +330,8 @@ async function refreshHdr() {
   }
 }
 
-/** 文件名模板：change（失焦/回车）才落盘——输入过程不触发写盘 */
-async function onTplCommit(e: Event) {
-  const v = (e.target as HTMLInputElement).value;
-  if (v !== settings.value.filenameTemplate) {
-    await patchSettings({ filenameTemplate: v });
-  }
-}
+/** 模板编辑器的落盘由 TemplateEditor 的 commit（失焦/插入胶囊）触发，
+ * 输入过程只更新本地模型，避免每敲一个字写盘。 */
 
 // ---------- 色调映射（四档，2026-10 恢复 UI） ----------
 
@@ -1916,32 +1955,6 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- 开机自启卡片：开关 + 权限状态说明（单行卡片） -->
-          <div class="group">
-            <div class="group-title">开机自启</div>
-            <div class="group-row">
-              <div class="row-text">
-                <h2>随 Windows 启动</h2>
-                <p>
-                  {{
-                    isAdmin
-                      ? "当前权限：管理员（开关直接生效）"
-                      : "当前权限：普通（开启需 UAC 授权）"
-                  }}
-                </p>
-              </div>
-              <button
-                class="toggle"
-                :class="{ on: autostartEnabled }"
-                role="switch"
-                :aria-checked="autostartEnabled"
-                :title="isAdmin ? '开机自启开关' : '开机自启（开启需 UAC 授权）'"
-                @click="toggleAutostart"
-              >
-                <i />
-              </button>
-            </div>
-          </div>
         </section>
 
         <!-- 处理页：色调映射卡片（模式四档 + 自定义档五滑杆 + 样本预览）
@@ -2339,7 +2352,7 @@ onUnmounted(() => {
                 <p>
                   {{
                     anyHdr
-                      ? "仅普通截图/选区/全屏/窗口使用。HDR 内容：保留 HDR 预览时出勾选的 JXR/TIFF + PNG；以 SDR 看且全映射时只 PNG；SDR 内容始终只 PNG。快速截屏请在下方单独设置"
+                      ? "普通截图使用；HDR 画面输出勾选的 JXR/TIFF + PNG，SDR 画面只 PNG"
                       : "无 HDR 屏：当前环境只会产出 PNG（JXR 不可用，TIFF 可预先配置）"
                   }}
                 </p>
@@ -2373,7 +2386,7 @@ onUnmounted(() => {
                 <p>
                   {{
                     anyHdr
-                      ? "仅 Shift+F2 快速截屏/连拍使用，与普通截图独立；默认只 PNG 省空间（JXR 约 80MB/张，TIFF f32 约 25MB+/张）；HDR 画面勾选 JXR/TIFF 才额外保留 HDR 原件，SDR 内容始终只 PNG"
+                      ? "快速截屏（Shift+F2）使用；与普通截图格式独立，默认仅 PNG 省空间（JXR 约 80MB/张）"
                       : "无 HDR 屏：快速截屏只会产出 PNG（JXR 不可用，TIFF 可预先配置）"
                   }}
                 </p>
@@ -2400,7 +2413,7 @@ onUnmounted(() => {
             <div v-if="settings.hdrFormats.tiff || settings.burstFormats.tiff" class="group-row" :class="{ off: !anyHdr }">
               <div class="row-text">
                 <h2>TIFF 位深（共用）</h2>
-                <p>{{ anyHdr ? "普通截图与快速截屏共用。scRGB 浮点位深：f32 通用性最强体积最大 / f16 体积减半（推荐）。局限：f16 在 Windows 照片里会被 WIC 强制转 16 位整数显示而整体提亮（文件本身无损，Photoshop/tev/Lightroom 原生直读正常），f32 在 Windows 照片原生直读正常——体积敏感选 f16、Windows 照片直接查看选 f32。PS-Windows 不支持 HDR 显示，高光偏紫属 PS 限制而非文件问题，可走 Camera Raw 滤镜查看" : "无 HDR 屏，此项不可用" }}</p>
+                <p>{{ anyHdr ? "普通截图与快速截屏共用。f32 最通用、体积大；f16 体积减半（Windows 照片可能整体提亮，Photoshop 等正常）" : "无 HDR 屏，此项不可用" }}</p>
               </div>
               <div class="seg" v-seg-pill>
                 <button
@@ -2418,7 +2431,7 @@ onUnmounted(() => {
               </div>
             </div>
             <p class="fmt-hint">
-              · HDR 输出仅对 HDR 内容生效；普通截图与快速截屏格式各自独立，SDR 内容始终只 PNG · TIFF 位深共用，仅在任一 TIFF 勾选时显示
+              · HDR 输出仅对 HDR 画面生效；SDR 画面始终只 PNG · TIFF 位深在任一 TIFF 勾选时显示
             </p>
           </div>
 
@@ -2444,58 +2457,103 @@ onUnmounted(() => {
               <div class="row-text">
                 <h2>分类规则</h2>
                 <p class="tpl-hint">
-                  保存为子文件夹：留空 = 平铺；变量与文件名相同，支持 / 分层（如 {{ "{日期}/{应用名}" }}）
-                  <br />普通截图、快速截屏、连拍统一适用，不单独处理
+                  留空 = 平铺；与文件名共用内置变量；/ 可分层。变量只能点下方按钮插入胶囊，手动花括号按文字保留
                 </p>
               </div>
-              <input
-                ref="subdirInput"
-                class="tpl"
-                type="text"
-                :value="settings.subfolderTemplate"
-                placeholder="例如 {日期}/{应用名}"
-                spellcheck="false"
-                @change="onSubdirCommit"
+              <TemplateEditor
+                :model-value="settings.subfolderTemplate"
+                :tokens="NAME_TOKENS"
+                aria-label="分类规则模板"
+                placeholder="例如 日期/应用名"
+                @update:model-value="settings.subfolderTemplate = $event"
+                @commit="commitSubfolderTemplate"
               />
-              <div class="tpl-tags">
-                <span class="tpl-add-hint">点击添加</span>
-                <button class="tpl-tag" @click="setSubdir('{日期}')">按日期</button>
-                <button class="tpl-tag" @click="setSubdir('{应用名}')">按应用</button>
-                <button class="tpl-tag" @click="setSubdir('{日期}/{应用名}')">日期+应用</button>
-                <button class="tpl-tag" @click="setSubdir('')">清空</button>
-              </div>
             </div>
 
             <div class="group-row col">
               <div class="row-text">
                 <h2>文件命名</h2>
                 <p class="tpl-hint">
-                  可用变量：{{ "{日期} {时间} {年} {月} {日} {时} {分} {秒} {应用名} {窗口标题} {显示器名} {模式} {序号}" }}
-                  （同秒重名自动追加序号，不覆盖）
+                  与分类规则共用内置变量；变量只能点下方按钮插入胶囊，手动输入的花括号按文字保留；同秒重名自动加序号
                 </p>
               </div>
-              <input
-                ref="tplInput"
-                class="tpl"
-                type="text"
-                :value="settings.filenameTemplate"
-                placeholder="{日期}_{时间}_{序号}"
-                spellcheck="false"
-                @change="onTplCommit"
-              />
-              <div class="tpl-tags">
-                <span class="tpl-add-hint">点击添加</span>
-                <button v-for="tag in TPL_TAGS" :key="tag" class="tpl-tag" @click="insertTplTag(tag)">{{ tag }}</button>
-              </div>
+              <TemplateEditor
+                :model-value="settings.filenameTemplate"
+                :tokens="NAME_TOKENS"
+                aria-label="文件命名模板"
+                placeholder="屏幕截图_日期_时间"
+                @update:model-value="settings.filenameTemplate = $event"
+                @commit="commitFilenameTemplate"
+              >
+                <template #preview>
+                  <div class="tpl-preview" title="示例窗口：chrome／哔哩哔哩 - 某个视频 - Google Chrome；实际保存以当时窗口为准">
+                    预览 <code>{{ filenamePreview || "…" }}.png</code>
+                  </div>
+                </template>
+              </TemplateEditor>
             </div>
 
           </div>
+
         </section>
 
         <!-- 系统页（统一强制退出 + 日志 2026-10-28 用户裁定）：运维性质设置与
              截图/处理/保存功能栏目平级——强制退出（应急解套）热键 + 日志（位置/
              查看/清除，整块自「保存」页搬入，逻辑不动只挪容器） -->
         <section v-else class="rows">
+          <!-- 运行权限：普通权限可在游戏/截图会话中途一键提权重启（UAC）；
+               新实例等旧进程退出释放单实例互斥体后再启动，设置与会话状态保留。 -->
+          <div class="group">
+            <div class="group-title">运行权限</div>
+            <div class="group-row">
+              <div class="row-text">
+                <h2>{{ isAdmin ? "管理员权限" : "普通权限" }}</h2>
+                <p>
+                  {{
+                    isAdmin
+                      ? "当前已以管理员权限运行。"
+                      : "进游戏前建议以管理员权限运行，减少权限不足导致的捕获/热键问题。点击「提权重启」→ UAC 确认 → 旧实例退出并以管理员身份重新启动（设置保留）。"
+                  }}
+                </p>
+              </div>
+              <button
+                class="btn"
+                :disabled="isAdmin || restarting"
+                :title="isAdmin ? '已以管理员权限运行' : '弹出 UAC，确认后以管理员身份重启软件'"
+                @click="restartAsAdmin"
+              >
+                {{ isAdmin ? "已是管理员" : restarting ? "等待 UAC…" : "提权重启" }}
+              </button>
+            </div>
+          </div>
+
+          <!-- 开机自启卡片：开关 + 权限状态说明（单行卡片） -->
+          <div class="group">
+            <div class="group-title">开机自启</div>
+            <div class="group-row">
+              <div class="row-text">
+                <h2>随 Windows 启动</h2>
+                <p>
+                  {{
+                    isAdmin
+                      ? "当前权限：管理员（开关直接生效）"
+                      : "当前权限：普通（开启需 UAC 授权）"
+                  }}
+                </p>
+              </div>
+              <button
+                class="toggle"
+                :class="{ on: autostartEnabled }"
+                role="switch"
+                :aria-checked="autostartEnabled"
+                :title="isAdmin ? '开机自启开关' : '开机自启（开启需 UAC 授权）'"
+                @click="toggleAutostart"
+              >
+                <i />
+              </button>
+            </div>
+          </div>
+
           <!-- 强制退出卡片：常驻应急键换绑（与其他热键同录制机制）+ 作用范围
                文案（用户定稿）；注册失败/被占用时行内淡红提示（防坑③） -->
           <div class="group">
@@ -2809,6 +2867,39 @@ onUnmounted(() => {
   overscroll-behavior: none;
 }
 
+/* 设置页滚动条：参考 macOS 覆盖式滚动条——细、圆头、半透明拇指，无轨道无箭头；
+   默认几乎隐形，悬停/拖动时加深（不改布局尺寸） */
+.body {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(60, 60, 67, 0.28) transparent;
+}
+.body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+}
+.body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.body::-webkit-scrollbar-thumb {
+  min-height: 36px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(60, 60, 67, 0.26);
+  background-clip: padding-box;
+}
+.body::-webkit-scrollbar-thumb:hover {
+  background: rgba(60, 60, 67, 0.42);
+  background-clip: padding-box;
+}
+.body::-webkit-scrollbar-thumb:active {
+  background: rgba(60, 60, 67, 0.55);
+  background-clip: padding-box;
+}
+.body::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 /* 行内提示条：淡绿底深绿字（成功/操作反馈）；淡红底赤褐字（错误/拒绝，
    与 .hk-warn 同取暖调赤褐——全局调色板无红色令牌） */
 .rows {
@@ -2867,7 +2958,15 @@ onUnmounted(() => {
 .group-row.col {
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
+  gap: 6px;
+  padding: 10px 16px;
+}
+
+.group-sub {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 400;
+  opacity: 0.55;
 }
 
 /* 日志展开块（日志查看展开区）：目录路径 + 等宽 textarea；与相邻行间分隔线 */
@@ -3006,6 +3105,12 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+/* 未选中档位悬停：与标记工具栏按钮一致，只叠 --nahida-hover-green 淡洗底；
+   选中态由绿胶囊指示器承载，不叠两层底 */
+.seg button:not(.active):not(:disabled):hover {
+  background: var(--nahida-hover-green);
+}
+
 /* 选中高亮由 v-seg-pill 承载（S8 统一指示器）：按钮自身透明，绿块从旧档滑到新档。
    `.active` = **单选**语义（互斥档位）；多选（HDR 内容输出 `.fmt-chip`）仍用 `.on`，
    不挂指示器（多选没有"左右切换"的语义）。 */
@@ -3067,7 +3172,7 @@ onUnmounted(() => {
   transition: opacity var(--m-dur-quick) var(--m-ease-standard);
 }
 .fmt-chip:hover {
-  background: rgba(70, 65, 58, 0.11);
+  background: var(--nahida-hover-green);
 }
 .fmt-chip.on {
   background: var(--nahida-hover-green);
@@ -3169,6 +3274,25 @@ onUnmounted(() => {
   border-color: var(--nahida-green, #9ec07c);
 }
 
+/* 文件名实时预览（输入框正下方、变量栏之上） */
+.tpl-preview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 2px;
+  font-size: 11px;
+  color: var(--nahida-ink-dim, #888);
+}
+.tpl-preview code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--nahida-ink);
+  font: 11px Consolas, "Microsoft YaHei", monospace;
+}
+
   .tpl-tags {
     display: flex;
     flex-wrap: wrap;
@@ -3192,7 +3316,6 @@ onUnmounted(() => {
     cursor: pointer;
   }
   .tpl-tag:hover {
-    border-color: var(--nahida-green);
     background: var(--nahida-hover-green);
   }
   .tpl-hint {
@@ -3335,7 +3458,11 @@ onUnmounted(() => {
   border-radius: 12px;
   background: rgba(70, 65, 58, 0.16);
   cursor: pointer;
-  transition: background var(--nahida-dur) var(--nahida-ease);
+  transition: background var(--nahida-dur) var(--nahida-ease), box-shadow var(--nahida-dur) var(--nahida-ease);
+}
+/* 悬停只加淡洗光环，不改尺寸/位置（与标记界面的悬停预告同语义） */
+.toggle:hover {
+  box-shadow: 0 0 0 3px var(--nahida-hover-green);
 }
 
 .toggle i {
@@ -3588,8 +3715,6 @@ onUnmounted(() => {
 
 .pv-add:hover {
   background: var(--nahida-hover-green);
-  border-color: var(--nahida-green);
-  color: var(--nahida-green);
 }
 
 .pv-empty {

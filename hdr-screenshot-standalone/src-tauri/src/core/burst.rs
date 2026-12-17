@@ -673,7 +673,13 @@ fn build_and_write(job: &Job, name: &str, frame: &CapturedFrame) -> Result<(usiz
         &job.title,
         name,
     )?;
-    let base = save::build_filename(&job.cfg.filename_template, "fullscreen", &job.app, &job.title, name);
+    let base = save::build_filename(
+        &job.cfg.filename_template,
+        "fullscreen",
+        &job.app,
+        &job.title,
+        name,
+    );
     let mut n = 0usize;
     for (bytes, ext) in [(&png, "png"), (&jxr, "jxr"), (&tiff, "tiff")] {
         if bytes.is_empty() {
@@ -733,7 +739,13 @@ fn fallback_write(job: &Job, name: &str, frame: &CapturedFrame) -> Outcome {
     // Part B：保底 TIFF 恒进「保底」子目录（organize 开时与格式夹同级；关则平铺 root）。
     let dir = save::burst_out_dir(&root, "fallback", job.cfg.organize_by_format);
     let _ = std::fs::create_dir_all(&dir);
-    let base = save::build_filename(&job.cfg.filename_template, "burst_fallback", &job.app, &job.title, name);
+    let base = save::build_filename(
+        &job.cfg.filename_template,
+        "burst_fallback",
+        &job.app,
+        &job.title,
+        name,
+    );
     // 同秒防撞（与 write_file 同语义：重名追加 _2/_3，不覆盖）。
     let mut path = dir.join(format!("{base}.tiff"));
     let mut i = 2u32;

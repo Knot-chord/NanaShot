@@ -33,6 +33,7 @@ import type { Ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { useDisplayPlan } from "./display/useDisplayPlan";
 import { flog } from "../flog";
+import { installHoverTip } from "../hoverTip";
 import AnnotateCanvas from "./annotate/AnnotateCanvas.vue";
 import {
   SHAPE_KINDS,
@@ -1342,105 +1343,28 @@ const zoomLabelStyle = computed(() => {
 // S7 事件注册随域迁后：顶层只余会话级跨域编排事件（session-reset /
 // snapshot-ready）的 unlisten——其余各域 listen 自持反注册。
 
-  // 自定义悬停提示（2026-11-29）：原生 `title` 提示在「跨屏并集窗口」里由浏览器
-  // 定位，实测会跑到另一块屏且样式丑。这里把 title 抢成 data-tip，自己画一个
-  // 贴着按钮的提示（视口坐标 = 并集本地坐标，天然落在按钮所在屏）。
-  let tipEl: HTMLDivElement | null = null;
-  let tipShowTimer: number | undefined;
-  let tipHideTimer: number | undefined;
-  function clearTipTimers() {
-    if (tipShowTimer !== undefined) window.clearTimeout(tipShowTimer);
-    if (tipHideTimer !== undefined) window.clearTimeout(tipHideTimer);
-    tipShowTimer = undefined;
-    tipHideTimer = undefined;
-  }
-  function hideTip() {
-    clearTipTimers();
-    if (tipEl) tipEl.style.display = "none";
-  }
-  function scheduleTip(text: string, el: HTMLElement) {
-    clearTipTimers();
-    if (!text) return;
-    // 悬停 900ms 才出现：扫过工具栏时不闪，只有真正停留才提示。
-    tipShowTimer = window.setTimeout(() => {
-      tipShowTimer = undefined;
-      showTip(text, el);
-    }, 900);
-  }
-  function showTip(text: string, el: HTMLElement) {
-    if (!text) {
-      hideTip();
-      return;
-    }
-    if (!tipEl) {
-      tipEl = document.createElement("div");
-      tipEl.style.cssText = [
-        "position:fixed",
-        "z-index:2147483647",
-        "pointer-events:none",
-        "max-width:260px",
-        "padding:4px 7px",
-        "border-radius:6px",
-        "background:#f6faf7",
-        "color:#33403a",
-        "font-size:11px",
-        "line-height:1.4",
-        "box-shadow:none",
-        "border:1px solid rgba(51,64,58,0.14)",
-        "white-space:normal",
-        "display:none",
-      ].join(";");
-      document.body.appendChild(tipEl);
-    }
-    tipEl.textContent = text;
-    tipEl.style.display = "block";
+  // 自定义悬停提示：逻辑/视觉抽到 ../hoverTip.ts（设置页共用同一套 900ms 延时/样式）；
+  // 这里只提供跨屏/逐屏缩放定位回调（坐标仍按落点屏帧 place 回 CSS）。
+  const disposeHoverTip = installHoverTip((el, tip) => {
     const r = el.getBoundingClientRect();
-    const w = tipEl.offsetWidth;
-    const h = tipEl.offsetHeight;
-    // 逐屏帧（D39/D40）：元素所在屏的逻辑坐标里做偏移/翻转/钳制，再经帧
-    // place 回 CSS；字体/内边距/最大宽是逻辑 px，由 transform scale 缩放。
+    const w = tip.offsetWidth;
+    const h = tip.offsetHeight;
     const ui = screenUiAt(r.left + r.width / 2, r.top + r.height / 2);
-    if (ui) {
-      const lw = ui.logicalWork;
-      const lr = ui.toLogical({ x: r.left, y: r.top, w: r.width, h: r.height });
-      let leftL = lr.x + lr.w / 2 - w / 2;
-      let topL = lr.y - h - 8;
-      if (topL < lw.y + 8) topL = lr.y + lr.h + 8;
-      leftL = Math.max(lw.x + 8, Math.min(leftL, lw.x + lw.w - w - 8));
-      topL = Math.max(lw.y + 8, Math.min(topL, lw.y + lw.h - h - 8));
-      const p = ui.place({ x: leftL, y: topL, w: 0, h: 0 });
-      tipEl.style.left = `${Math.round(p.x)}px`;
-      tipEl.style.top = `${Math.round(p.y)}px`;
-      tipEl.style.transform = `scale(${ui.cssScale.x})`;
-      tipEl.style.transformOrigin = "top left";
-    } else {
-      let left = r.left + r.width / 2 - w / 2;
-      let top = r.top - h - 8;
-      if (top < 8) top = r.bottom + 8;
-      left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
-      top = Math.max(8, Math.min(top, window.innerHeight - h - 8));
-      tipEl.style.left = `${Math.round(left)}px`;
-      tipEl.style.top = `${Math.round(top)}px`;
-      tipEl.style.transform = "";
-    }
-  }
-  function onTipOver(e: MouseEvent) {
-    const t = e.target as HTMLElement | null;
-    if (!t || !t.closest) return;
-    const withTitle = t.closest("[title]") as HTMLElement | null;
-    if (withTitle) {
-      withTitle.setAttribute("data-tip", withTitle.getAttribute("title") || "");
-      withTitle.removeAttribute("title");
-    }
-    const hit = t.closest("[data-tip]") as HTMLElement | null;
-    if (hit && !(hit as HTMLButtonElement).disabled) {
-      scheduleTip(hit.getAttribute("data-tip") || "", hit);
-    } else {
-      hideTip();
-    }
-  }
-  document.addEventListener("mouseover", onTipOver, true);
-  document.addEventListener("mouseout", hideTip, true);
+    if (!ui) return false;
+    const lw = ui.logicalWork;
+    const lr = ui.toLogical({ x: r.left, y: r.top, w: r.width, h: r.height });
+    let leftL = lr.x + lr.w / 2 - w / 2;
+    let topL = lr.y - h - 8;
+    if (topL < lw.y + 8) topL = lr.y + lr.h + 8;
+    leftL = Math.max(lw.x + 8, Math.min(leftL, lw.x + lw.w - w - 8));
+    topL = Math.max(lw.y + 8, Math.min(topL, lw.y + lw.h - h - 8));
+    const p = ui.place({ x: leftL, y: topL, w: 0, h: 0 });
+    tip.style.left = `${Math.round(p.x)}px`;
+    tip.style.top = `${Math.round(p.y)}px`;
+    tip.style.transform = `scale(${ui.cssScale.x})`;
+    tip.style.transformOrigin = "top left";
+    return true;
+  });
 
 /** 事件订阅句柄（同步订阅：赋值不经过 await，卸载时一定拿得到） */
 let subReady: { dispose(): void } | undefined;
@@ -1639,7 +1563,6 @@ onMounted(async () => {
   // 页面重载期间防事件落空白屏/丢失）——必须放 onMounted 最末：所有监听
   // 注册完成后才宣告就绪，后端随后 show + emit 不会落空（Alt 轮询已随域迁
   // useSelection onMounted 启动）
-  window.addEventListener("blur", hideTip);
   flog(`[boot] 握手 overlay_page_ready +${(performance.now() - tNav).toFixed(0)}ms`);
   void invoke("overlay_page_ready").catch((e) => flog(`[boot] 握手失败: ${String(e)}`, "warn"));
   // （2026-11-29）心跳已删除：页面通道改为纯事件驱动，Esc 兜底只看 phase。
@@ -1653,10 +1576,7 @@ onUnmounted(() => {
   window.removeEventListener("wheel", onWinWheelCapture, { capture: true });
   window.removeEventListener("error", onGlobalError);
   window.removeEventListener("unhandledrejection", onUnhandledRejection);
-  document.removeEventListener("mouseover", onTipOver, true);
-  document.removeEventListener("mouseout", hideTip, true);
-  window.removeEventListener("blur", hideTip);
-  tipEl?.remove();
+  disposeHoverTip();
   subReady?.dispose();
   subReset?.dispose();
   subSettings?.dispose();

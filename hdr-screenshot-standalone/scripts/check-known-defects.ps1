@@ -679,7 +679,8 @@ $settingsVue = Get-Content -Raw -Encoding UTF8 (Join-Path $src "windows\Settings
 Assert-True "分类规则 subfolderTemplate 被 update_settings 应用并落盘" `
   ($cfgRaw.Contains('if let Some(subfolder_template) = patch.subfolder_template {') -and
    $cfgRaw.Contains('s.subfolder_template = subfolder_template;') -and
-   $settingsVue.Contains('void patchSettings({ subfolderTemplate: v });'))
+   $settingsVue.Contains('patchSettings({ subfolderTemplate: v })') -and
+   $settingsVue.Contains('<TemplateEditor'))
 
 # 53) 快速截屏（连拍）保存格式独立设置：默认 PNG-only（省空间）；普通截图 hdrFormats 不受影响；
 #     连拍 worker 只读 burst_formats（预建目录/格式门控/编码），设置页有独立多选。
@@ -692,6 +693,40 @@ Assert-True "快速截屏使用独立 burstFormats（默认只 PNG，普通截�
    -not $burstRaw.Contains('job.cfg.hdr_formats') -and
    $settingsVue.Contains('toggleBurstFormat(') -and
    $settingsVue.Contains('settings.burstFormats[f.key]'))
+
+# 54) 命名统一模板编辑器：胶囊 + 预览 + 字面花括号转义；分类共用内置变量；无正则子系统。
+Assert-True "命名统一模板编辑器（胶囊/预览/字面花括号；无正则子系统）" `
+  (-not $cfgRaw.Contains('name_regex') -and
+   -not $settingsVue.Contains('nameRegex') -and
+   -not $saveRaw.Contains('name_regex') -and
+   $settingsVue.Contains('<template #preview>') -and
+   $settingsVue.Contains('filenamePreview') -and
+   $settingsVue.Contains(':tokens="NAME_TOKENS"') -and
+   $saveRaw.Contains('pub fn preview_filename(template: &str) -> String') -and
+   (Get-Content -Raw -Encoding UTF8 (Join-Path $src "windows\components\TemplateEditor.vue")).Contains('pill.dataset.token = key;') -and
+   (Get-Content -Raw -Encoding UTF8 (Join-Path $src "windows\components\TemplateEditor.vue")).Contains('.replace(/\{/g, "{{")') -and
+   (Get-Content -Raw -Encoding UTF8 (Join-Path $src "windows\components\TemplateEditor.vue")).Contains('usedKeys.includes(t.key)') -and
+   (Get-Content -Raw -Encoding UTF8 (Join-Path $src "windows\components\TemplateEditor.vue")).Contains('refreshUsedTokens();') -and
+   (Get-Content -Raw -Encoding UTF8 (Join-Path $src "windows\components\TemplateEditor.vue")).Contains(':class="{ used: usedKeys.includes(t.key) }"') -and
+   $settingsVue.Contains('installHoverTip()') -and
+   (Get-Content -Raw -Encoding UTF8 (Join-Path $src "windows\OverlayWindow.vue")).Contains('installHoverTip(') -and
+   (Get-Content -Raw -Encoding UTF8 (Join-Path $src "styles\global.css")).Contains('.nahida-hover-tip') -and
+   $settingsVue.Contains('::-webkit-scrollbar-thumb') -and
+   $saveRaw.Contains('屏幕截图_{:04}-{:02}-{:02}_{:02}{:02}{:02}') -and
+   $cfgRaw.Contains('filename_template: "屏幕截图_{日期}_{时间}".to_string()'))
+
+# 55) 设置页提权重启：ShellExecuteW runas → --elevate-relaunch 子进程等旧实例退出
+#     （释放单实例互斥体）→ 正常启动；系统页有按钮，已是管理员时禁用。
+$cmdRaw = Get-Content -Raw -Encoding UTF8 $cmd
+$mainRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $tauri "main.rs")
+Assert-True "设置页提权重启（UAC runas + 等旧实例退出 + 已管理员禁用）" `
+  ($cmdRaw.Contains('pub fn restart_as_admin(app: tauri::AppHandle) -> Result<(), String>') -and
+   $cmdRaw.Contains('w!("runas")') -and
+   $mainRaw.Contains('--elevate-relaunch') -and
+   $mainRaw.Contains('WaitForSingleObject(h, 15000)') -and
+   $settingsVue.Contains('invoke("restart_as_admin")') -and
+   $settingsVue.Contains('restartAsAdmin') -and
+   $settingsVue.Contains('提权重启'))
 
 ""
 "结果: $checks 条断言，$fail 条失败"

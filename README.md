@@ -5,10 +5,10 @@
 ![Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078D6?style=flat-square)
 ![HDR](https://img.shields.io/badge/HDR-scRGB%20FP16-0f9d58?style=flat-square)
 ![Tauri 2 + Vue 3](https://img.shields.io/badge/Tauri%202%20%2B%20Vue%203-2f7d74?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.1.5-blue?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.1.6-blue?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)
 
-> **0.1.5** · 补丁版（HDR 预览保存：格式门控与最终域判定都取生效映射，保留 HDR 原件；全映射只对应 HDR→SDR） · GitHub Release `v0.1.5`（2026-12-17） · 安装包**未代码签名** · 完整边界见 [`limitations.md`](limitations.md)
+> **0.1.6** · 统一胶囊命名输入与实时预览、默认 `屏幕截图_日期_时间`、提权重启、开机自启归系统页、设置页悬停/滚动条整理 · GitHub Release `v0.1.6`（2026-12-17） · 安装包**未代码签名** · 完整边界见 [`limitations.md`](limitations.md)
 
 ## 为什么做它
 
@@ -40,7 +40,7 @@
 | 标注与预览 | 9 种标注：矩形、椭圆、箭头、直线、画笔、橡皮擦、文字、高亮、马赛克；撤销 / 重做；样式面板；取色器；滚轮缩放、中键平移、双击复位；橡皮擦滚轮调大小 |
 | 多屏与窗口 | 落点屏 = 唤醒时光标所在屏；HDR + SDR 混合拓扑逐屏映射拼接；逐屏 DPI 补偿；DWM 圆角与遮挡适配 |
 | 界面与动效 | **Nahida 设计风格**（奶油底 / 抹茶绿）；统一动效令牌（Apple 式曲线）；原生圆角、窗口悬停亮区与边框；提示条与工具栏同材质 |
-| 设置与系统 | 截图 / 处理 / 保存 / 系统 4 页设置；托盘常驻；计划任务开机自启；单实例；分级日志与轮转 |
+| 设置与系统 | 截图 / 处理 / 保存 / 系统 4 页设置；文件命名与分类规则统一胶囊输入框 + 文件名实时预览（14 个内置变量，同一变量每模板一次）；系统页含运行权限/提权重启、开机自启、强制退出、日志；托盘常驻；单实例；分级日志与轮转 |
 
 **默认热键**：`Shift+F1` 普通截屏 · `Shift+F2` 快速截屏（连拍，每按一次抓一张）· `Ctrl+Alt+Esc` 紧急退出显示层（均可改）。
 **会话内**：`Enter` / ✓ 确认 · `Esc` / 右键 取消 · `Delete` 删除选中标注或部分映射区域 · 滚轮缩放 · 空白 / 中键拖拽平移 · 双击复位。
@@ -49,10 +49,10 @@
 
 ### 1. 安装 / 解压
 
-- **安装版**：`NanaShot-Setup-0.1.5-x64.exe`（推荐）——单 exe NSIS，装到 `%LOCALAPPDATA%\NanaShot`，含 `NanaShot.exe` + `hkswallow.exe` + `uninstall.exe`，无需管理员。
-- **便携版**：`NanaShot-0.1.5-windows-x64-portable.zip`——解压后运行 `NanaShot.exe`；**两个 exe 必须同目录**。
+- **安装版**：`NanaShot-Setup-0.1.6-x64.exe`（推荐）——单 exe NSIS，装到 `%LOCALAPPDATA%\NanaShot`，含 `NanaShot.exe` + `hkswallow.exe` + `uninstall.exe`，无需管理员。
+- **便携版**：`NanaShot-0.1.6-windows-x64-portable.zip`——解压后运行 `NanaShot.exe`；**两个 exe 必须同目录**。
 - **要求**：Windows 11；HDR 截图需系统「使用 HDR」开启；WebView2 Runtime（Windows 11 自带，缺失时安装器会联网安装）。
-- **未签名**：首次运行可能弹 SmartScreen「未知发布者」→「更多信息」→「仍要运行」；可用 Release 的 `SHA256SUMS.txt` 校验；被标记拦住时先 `Unblock-File .\NanaShot-Setup-0.1.5-x64.exe`。
+- **未签名**：首次运行可能弹 SmartScreen「未知发布者」→「更多信息」→「仍要运行」；可用 Release 的 `SHA256SUMS.txt` 校验；被标记拦住时先 `Unblock-File .\NanaShot-Setup-0.1.6-x64.exe`。
 
 ### 2. 装完先验两件事
 

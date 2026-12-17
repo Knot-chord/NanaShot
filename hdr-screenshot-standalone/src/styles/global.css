@@ -116,3 +116,22 @@ body,
     ),
     var(--nahida-surface-border);
 }
+
+/* 自定义悬停提示（标记界面与设置页共用；逻辑/延时见 src/hoverTip.ts）。
+   原生 title 由脚本接管为 data-tip 后显示，样式与标记工具栏完全一致。 */
+.nahida-hover-tip {
+  position: fixed;
+  z-index: 2147483647;
+  pointer-events: none;
+  max-width: 260px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: #f6faf7;
+  color: #33403a;
+  font-size: 11px;
+  line-height: 1.4;
+  box-shadow: none;
+  border: 1px solid rgba(51, 64, 58, 0.14);
+  white-space: normal;
+  display: none;
+}

@@ -1713,33 +1713,37 @@ pub fn compose_export(
     }
 }
 
-/// 文件名模板渲染（不含扩展名；文档第六部分「存储标签页」）。
-/// 变量：{日期}{时间}{年}{月}{日}{时}{分}{秒}{应用名}{窗口标题}{显示器名}
-/// {序号}{模式}（{屏幕} = {显示器名} 同义）。{序号} 替换为空——同秒重名自动
-/// 追加序号由 write_file 承担（不覆盖）。未知 {xxx} 原样保留（用户自定义模板
-/// 字面量）；空模板/替换后为空回退默认 {日期}_{时间}_{模式}。应用名/窗口标题/
-/// 显示器名做文件系统非法字符清洗（GetLocalTime 本地时间，无 chrono 依赖）。
-pub fn build_filename(template: &str, mode: &str, app: &str, title: &str, mon: &str) -> String {
-    let st = unsafe { GetLocalTime() };
-    let mode_cn = match mode {
+/// 文件系统非法字符清洗：\ / : * ? " < > | 与控制符 → _（Windows 文件名限制）。
+fn sanitize_name_part(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+fn mode_cn(mode: &str) -> &'static str {
+    match mode {
         "window" => "窗口",
         "fullscreen" => "全屏",
         "burst_fallback" => "连拍兜底",
         _ => "区域",
-    };
-    // 文件系统非法字符清洗：\ / : * ? " < > | 与控制符 → _（Windows 文件名限制）
-    let sanitize = |s: &str| -> String {
-        s.chars()
-            .map(|c| {
-                if c.is_ascii_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect()
-    };
-    let mon_cn = sanitize(mon);
+    }
+}
+
+/// 原始模板渲染（不做空模板兜底）：内置键。
+/// **模板语法**：单个 `{键}` 只在键已知时展开（未知键原样保留）；`{{` / `}}`
+/// 是转义，输出字面量 `{` / `}`。胶囊编辑器把手动输入的 `{`/`}` 序列化为
+/// `{{`/`}}`——因此手动输入的 `{日期}` 不会被当作变量（加变量只能点变量胶囊）。
+fn render_name_template(template: &str, mode: &str, app: &str, title: &str, mon: &str) -> String {
+    let st = unsafe { GetLocalTime() };
+    let mode_cn = mode_cn(mode);
+    let mon_cn = sanitize_name_part(mon);
+    let mut vars: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let reps: [(&str, String); 14] = [
         ("{日期}", format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay)),
         ("{时间}", format!("{:02}{:02}{:02}", st.wHour, st.wMinute, st.wSecond)),
@@ -1749,30 +1753,93 @@ pub fn build_filename(template: &str, mode: &str, app: &str, title: &str, mon: &
         ("{时}", format!("{:02}", st.wHour)),
         ("{分}", format!("{:02}", st.wMinute)),
         ("{秒}", format!("{:02}", st.wSecond)),
-        ("{应用名}", sanitize(app)),
-        ("{窗口标题}", sanitize(title)),
+        ("{应用名}", sanitize_name_part(app)),
+        ("{窗口标题}", sanitize_name_part(title)),
         ("{显示器名}", mon_cn.clone()),
         ("{屏幕}", mon_cn),
         ("{序号}", String::new()),
         ("{模式}", mode_cn.to_string()),
     ];
-    let mut out = template.to_string();
     for (k, v) in reps {
-        out = out.replace(k, &v);
+        vars.insert(k.trim_matches(['{', '}']).to_string(), v);
     }
+    // 扫描模板：{{ / }} 是转义字面花括号；{key} 只有 key 在 vars 中才替换。
+    let mut out = String::with_capacity(template.len());
+    let mut chars = template.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '{' {
+            if chars.peek() == Some(&'{') {
+                chars.next();
+                out.push('{');
+                continue;
+            }
+            let mut key = String::new();
+            let mut closed = false;
+            while let Some(&ch) = chars.peek() {
+                if ch == '}' {
+                    chars.next();
+                    closed = true;
+                    break;
+                }
+                if ch == '{' || ch.is_whitespace() {
+                    break;
+                }
+                key.push(ch);
+                chars.next();
+            }
+            if closed {
+                if let Some(v) = vars.get(&key) {
+                    out.push_str(v);
+                } else {
+                    out.push('{');
+                    out.push_str(&key);
+                    out.push('}');
+                }
+            } else {
+                out.push('{');
+                out.push_str(&key);
+            }
+            continue;
+        }
+        if c == '}' {
+            if chars.peek() == Some(&'}') {
+                chars.next();
+            }
+            out.push('}');
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// 文件名模板渲染（不含扩展名）。未知 {xxx} 原样保留；替换后为空回退默认
+/// `屏幕截图_YYYY-MM-DD_HHMMSS`（不包含截图模式；模式仍可作为 {模式} 变量使用）。
+pub fn build_filename(template: &str, mode: &str, app: &str, title: &str, mon: &str) -> String {
+    let st = unsafe { GetLocalTime() };
+    let out = render_name_template(template, mode, app, title, mon);
     let out = out.trim().to_string();
     if out.is_empty() {
         format!(
-            "{:04}-{:02}-{:02}_{:02}{:02}{:02}_{}",
-            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, mode_cn
+            "屏幕截图_{:04}-{:02}-{:02}_{:02}{:02}{:02}",
+            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond
         )
     } else {
         out
     }
 }
 
-/// 保存子目录模板（2026-12-02）：空 = 平铺；与文件名同变量表，可含 `/` 分层
-/// （如 `{日期}/{应用名}`）。每段清洗非法字符、丢弃 `.`/`..`，防路径穿越。
+/// 设置页文件命名预览（示例上下文，与真实保存同一套渲染核心）：
+/// 示例窗口标题 `哔哩哔哩 - 某个视频 - Google Chrome`、应用名 `chrome`、模式「区域」。
+/// 预览不读写文件、不依赖当前前台窗口（设置页打开时前台就是设置窗）。
+pub fn preview_filename(template: &str) -> String {
+    const SAMPLE_APP: &str = "chrome";
+    const SAMPLE_TITLE: &str = "哔哩哔哩 - 某个视频 - Google Chrome";
+    build_filename(template, "region", SAMPLE_APP, SAMPLE_TITLE, "主屏")
+}
+
+/// 保存子目录模板：空 = 平铺；与文件名共用内置变量（14 键）。可含 `/` 分层；
+/// 每段清洗非法字符、丢弃空段与 `.`/`..`、去首尾空格与尾点，防路径穿越。
 pub fn grouping_dir(
     root: &Path,
     template: &str,
@@ -1784,23 +1851,12 @@ pub fn grouping_dir(
     if template.trim().is_empty() {
         return Ok(root.to_path_buf());
     }
-    // build_filename 负责变量替换/非法字符清洗；模板非空不会走空模板兜底。
-    let rendered = build_filename(template, mode, app, title, mon);
+    // 与文件名同一渲染核心（内置键同名同义）。
+    let rendered = render_name_template(template, mode, app, title, mon);
     let mut dir = root.to_path_buf();
     for seg in rendered.split(['/', '\\']) {
-        let seg: String = seg
-            .chars()
-            .map(|c| {
-                if c.is_ascii_control()
-                    || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
-                {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect();
-        let seg = seg.trim();
+        let seg = sanitize_name_part(seg);
+        let seg = seg.trim().trim_end_matches([' ', '.']);
         if seg.is_empty() || seg == "." || seg == ".." {
             continue;
         }
@@ -2137,13 +2193,16 @@ mod tests {
     }
 
     #[test]
-    fn filename_template_uses_mode_name() {
-        // 时间来自系统时钟无法固定断言数值；只验证模板形状与模式中文映射
+    fn filename_template_empty_falls_back_to_screenshot_timestamp_without_mode() {
+        // 时间来自系统时钟无法固定断言数值；只验证默认形状，且不带截图模式
         let name = build_filename("", "region", "", "", "");
-        assert!(name.ends_with("_区域"), "实际: {name}");
-        assert_eq!(name.len(), 24, "YYYY-MM-DD_HHMMSS_模式 长度，实际: {name}");
-        assert!(build_filename("", "window", "", "", "").ends_with("_窗口"));
-        assert!(build_filename("", "fullscreen", "", "", "").ends_with("_全屏"));
+        assert!(name.starts_with("屏幕截图_"), "实际: {name}");
+        assert_eq!(name.chars().count(), 22, "屏幕截图_YYYY-MM-DD_HHMMSS 长度，实际: {name}");
+        for m in ["window", "fullscreen", "burst_fallback"] {
+            let other = build_filename("", m, "", "", "");
+            assert!(other.starts_with("屏幕截图_"), "实际: {other}");
+            assert!(!other.contains("区域") && !other.contains("窗口") && !other.contains("全屏"));
+        }
     }
 
     #[test]
@@ -2154,6 +2213,49 @@ mod tests {
         // 未知变量原样保留（用户自定义字面量）
         let name2 = build_filename("{未知}_{模式}", "window", "", "", "");
         assert_eq!(name2, "{未知}_窗口");
+    }
+
+    /// 手动输入的英文花括号必须按普通文字处理：胶囊编辑器把手动 `{`/`}` 转义为
+    /// `{{`/`}}`；只有单个 `{键}` 且键是已知变量（点胶囊插入）才展开。
+    #[test]
+    fn literal_braces_survive_unless_inserted_as_token() {
+        assert_eq!(build_filename("{{日期}}", "region", "", "", ""), "{日期}");
+        assert_eq!(build_filename("A{未知}B", "region", "", "", ""), "A{未知}B");
+        assert_eq!(
+            build_filename("{{模式}}_{模式}", "region", "chrome", "", "主屏"),
+            "{模式}_区域"
+        );
+        // 分类目录同样支持转义字面花括号。
+        let dir = temp_subdir("literal-braces");
+        let grouped = grouping_dir(&dir, "{{日期}}", "region", "", "", "").unwrap();
+        assert!(grouped.ends_with("{日期}"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 命名与分类共用内置变量，模拟一次真实落盘（分类目录 + 文件名）。
+    #[test]
+    fn filename_and_folder_share_builtin_variables() {
+        let title = "哔哩哔哩 - 某个视频 - Google Chrome";
+        let dir = temp_subdir("template-parity");
+        let grouped = grouping_dir(&dir, "{应用名}/{模式}", "region", "chrome", title, "主屏").unwrap();
+        assert!(grouped.parent().unwrap().ends_with("chrome"));
+        assert!(grouped.ends_with("区域"));
+        assert!(grouped.is_dir());
+        let name = build_filename("{应用名}_{模式}", "region", "chrome", title, "主屏");
+        assert_eq!(name, "chrome_区域");
+        let saved = write_file(&grouped, &name, "png", b"x").unwrap();
+        assert_eq!(saved.file_name().unwrap().to_str().unwrap(), "chrome_区域.png");
+        assert!(saved.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 设置页实时预览：示例上下文（chrome / 示例标题 / 区域）与真实保存同一渲染核心。
+    #[test]
+    fn preview_filename_uses_sample_context_and_same_renderer() {
+        assert_eq!(preview_filename("{应用名}_{模式}"), "chrome_区域");
+        assert_eq!(preview_filename("{{日期}}_x"), "{日期}_x");
+        // 空模板回退默认示例名（屏幕截图_日期_时间，不含模式）。
+        assert!(preview_filename("").starts_with("屏幕截图_"));
     }
 
     #[test]
