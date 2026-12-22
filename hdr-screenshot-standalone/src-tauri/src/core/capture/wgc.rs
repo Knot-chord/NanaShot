@@ -25,10 +25,10 @@ use windows::Win32::Foundation::{HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
-    D3D11_CREATE_DEVICE_FLAG, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIDevice, IDXGIFactory1};
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
@@ -73,7 +73,15 @@ fn monitor_key(m: &MonitorInfo) -> MonitorKey {
 /// D3D11 设备缓存（per-monitor）：EnumAdapters1 + EnumOutputs 全量枚举 +
 /// D3D11CreateDevice 是每次捕获 50~150ms 级固定开销（窗口模式确认「卡」的
 /// 主因之一，用户反馈）；设备在显示器生命周期内稳定，缓存后后续捕获零枚举。
-static DEVICE_CACHE: LazyLock<Mutex<HashMap<MonitorKey, ID3D11Device>>> =
+#[derive(Clone)]
+struct CachedD3dDevice {
+    device: ID3D11Device,
+    /// 设备实际所在 DXGI 适配器 LUID (LowPart, HighPart)；显示器输出改挂别的
+    /// 显卡（eGPU 插拔/混合 GPU 切换）时即使 HMONITOR/矩形没变也能识别并重建。
+    luid: (u32, i32),
+}
+
+static DEVICE_CACHE: LazyLock<Mutex<HashMap<MonitorKey, CachedD3dDevice>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// GraphicsCaptureItem 缓存（per-monitor）：CreateForMonitor 创建捕获项
@@ -243,6 +251,38 @@ fn sync_monitor_cache_epoch() {
     SEEN_TOPO_EPOCH.store(now, Ordering::Release);
     crate::nlog!(
         "[capture][wgc] 显示器拓扑代际变化（epoch {now}）→ 失效捕获缓存：显示器会话 {removed} 个 + 设备 + 捕获项"
+    );
+}
+
+/// 外接显卡/显示适配器热插拔：不等拓扑代际变化，直接丢弃全部 WGC 缓存。
+/// 热插拔后 HMONITOR / 矩形可能不变，但输出所属适配器与 D3D 设备已经换人；
+/// 全部按显示器 key 缓存的会话、设备、捕获项与窗口会话都必须重建。
+/// 与拓扑代际推进共用 CACHE_EPOCH_LOCK 串行化；捕获/预热线程若正持有旧 Arc，
+/// 其起流失败会走各自的失效/重试路径，不会把坏设备写回缓存。
+pub fn invalidate_all_capture_caches(reason: &str) {
+    let _serial = CACHE_EPOCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let monitors = {
+        let mut cache =
+            lock_with_watch(&MONITOR_SESSION_CACHE, LOCK_NAME_MONITOR_SESSION_CACHE);
+        let n = cache.len();
+        for (_, s) in cache.drain() {
+            close_monitor_session(&s);
+        }
+        n
+    };
+    ITEM_CACHE.lock().unwrap().clear();
+    DEVICE_CACHE.lock().unwrap().clear();
+    let windows = {
+        let mut cache =
+            lock_with_watch(&WINDOW_SESSION_CACHE, LOCK_NAME_WINDOW_SESSION_CACHE);
+        let n = cache.len();
+        for (_, s) in cache.drain() {
+            close_window_session(&s);
+        }
+        n
+    };
+    crate::nlog!(
+        "[capture][wgc] 外接显卡/显示设备变化（{reason}）→ 失效全部捕获缓存：显示器会话 {monitors} 个 + 窗口会话 {windows} 个 + 设备/捕获项"
     );
 }
 
@@ -430,7 +470,16 @@ pub fn capture(
 /// （~10ms），不再每次建池/建会话/等首帧（100~300ms）。
 pub fn capture_window(hwnd: isize, dpi_scale: f64) -> Result<CapturedFrame, CaptureError> {
     ensure_access(false)?;
-    let frame = capture_window_fast(hwnd, dpi_scale)?;
+    // 外接显卡/驱动重置后 default_device 的旧设备可能已 paused：create_window_session
+    // 失败时清窗口会话重试一次，让 default_device 的健康检查换到新设备。
+    let frame = match capture_window_fast(hwnd, dpi_scale) {
+        Ok(f) => f,
+        Err(e) => {
+            crate::nlog!("[capture][wgc] 窗口捕获快速路径失败 → 清会话重建重试一次");
+            invalidate_window_session(hwnd);
+            capture_window_fast(hwnd, dpi_scale).map_err(|_| e)?
+        }
+    };
     if !is_black_frame(&frame) {
         return Ok(frame);
     }
@@ -763,10 +812,34 @@ fn capture_fast(
     monitor: &MonitorInfo,
     policy: &CapturePolicy,
 ) -> Result<CapturedFrame, CaptureError> {
+    capture_fast_impl(monitor, policy, true)
+}
+
+fn capture_fast_impl(
+    monitor: &MonitorInfo,
+    policy: &CapturePolicy,
+    allow_retry: bool,
+) -> Result<CapturedFrame, CaptureError> {
     let d48_t0 = Instant::now();
     // D28：拓扑变化（热插拔/换位/DPI 变化）先丢弃旧显示器实例的捕获缓存。
     sync_monitor_cache_epoch();
-    let session = get_or_create_monitor_session(monitor)?;
+    let session = match get_or_create_monitor_session(monitor) {
+        Ok(s) => s,
+        Err(e) => {
+            if allow_retry {
+                // 缓存设备可能已被显卡驱动暂停/移除（WGC CreateFreeThreaded 报
+                // DXGI_ERROR_DEVICE_REMOVED / 设备实例暂停）：清缓存用新设备重试，
+                // 不要首次唤起就掉到 DXGI（外接显卡下 DXGI 可能黑屏）。
+                invalidate_monitor_session(monitor);
+                crate::nlog!(
+                    "[capture][wgc] 建显示器会话/起流失败 → 已失效旧设备，120ms 后重建 WGC 重试一次"
+                );
+                std::thread::sleep(Duration::from_millis(120));
+                return capture_fast_impl(monitor, policy, false);
+            }
+            return Err(e);
+        }
+    };
     // 光标策略动态切换（唤起快照 true / 窗口确认回退 false）：属性可动态改，
     // 次帧生效；失败不致命（旧系统不支持时静默，与建会话路径同口径）
     let d48_cursor_changed = session
@@ -831,10 +904,17 @@ fn capture_fast(
         } else {
             if !start_stream(&session, false) {
                 // 会话可能已失效（显示器模式切换/驱动重置/会话被系统回收）：清缓存
-                // 交给下次唤醒重建，本次降级 DXGI（不静默交付旧帧或黑帧）。
+                // 立即换新设备重试一次（不静默交付旧帧或黑帧，也不让首次唤起直接掉 DXGI）。
                 drop(ctl);
-                crate::nlog!("[capture][wgc] 空闲会话起流失败，清理会话缓存（本次降级 DXGI）");
+                crate::nlog!(
+                    "[capture][wgc] 空闲会话起流失败 → 清理会话/设备缓存{}",
+                    if allow_retry { "，120ms 后重建 WGC 重试一次" } else { "（重试仍失败，本次降级 DXGI）" }
+                );
                 invalidate_monitor_session(monitor);
+                if allow_retry {
+                    std::thread::sleep(Duration::from_millis(120));
+                    return capture_fast_impl(monitor, policy, false);
+                }
                 return Err(CaptureError::AllBackendsFailed);
             }
             ctl.started = true;
@@ -970,6 +1050,12 @@ fn create_monitor_session(
     // 起流：首建走 log_ok=true，把帧率解锁结果打一次（与旧行为同口径）；
     // 后续「起流」全部静默（避免每 N ms 刷屏）。
     if !start_stream(&session, true) {
+        // 首建失败不能把坏设备留在 DEVICE_CACHE（否则后续每次都会命中同一 paused
+        // 设备、永久失败）；只清 item/device，调用方会负责重新创建会话。
+        let key = monitor_key(monitor);
+        ITEM_CACHE.lock().unwrap().remove(&key);
+        DEVICE_CACHE.lock().unwrap().remove(&key);
+        crate::nlog!("[capture][wgc] 显示器会话首建起流失败 → 丢弃捕获项/设备缓存");
         return Err(CaptureError::AllBackendsFailed);
     }
     Ok(session)
@@ -1129,6 +1215,7 @@ pub(crate) fn prewarm_tick(cfg: &PrewarmConfig) -> PrewarmTick {
         cache.values().cloned().collect()
     };
     for s in sessions {
+        let mut dead_session = false;
         let action = {
             let mut ctl = s.stream.lock().unwrap();
             let act = stream_action(
@@ -1156,15 +1243,19 @@ pub(crate) fn prewarm_tick(cfg: &PrewarmConfig) -> PrewarmTick {
                         ctl.starts = ctl.starts.saturating_add(1);
                         act
                     } else {
-                        // 起流失败：会话大概率已失效——本拍放弃，等下次唤醒重建
-                        // （capture_fast 会 invalidate 并降级；此处不主动清缓存，
-                        // 免得与捕获线程争同一会话的 Close）
+                        // 起流失败：设备可能已 paused/removed；立即失效缓存并在本次
+                        // 循环末尾清掉，避免每 3s 对同一坏设备重复 CreateFreeThreaded。
+                        dead_session = true;
                         StreamAction::Hold
                     }
                 }
                 StreamAction::Hold => act,
             }
         };
+        if dead_session {
+            evict_monitor_session_arc(&s);
+            tick.stopped += 1;
+        }
         // 锁外等帧：探针窗口只保一帧就收，占空比 ≈(10ms)/N。探针帧取走即弃
         // （不留 latest：停流期间的旧帧绝不能被唤醒路径当新帧交付）。
         if action == StreamAction::Probe {
@@ -1288,6 +1379,41 @@ fn invalidate_monitor_session(monitor: &MonitorInfo) {
     DEVICE_CACHE.lock().unwrap().remove(&key);
 }
 
+/// 预热路径按 Arc 失效会话（没有 MonitorInfo 回调）：按指针相等从缓存摘除，
+/// 同时丢弃对应 item/device，防止坏设备留在 DEVICE_CACHE 被下次重建复用。
+fn evict_monitor_session_arc(s: &Arc<MonitorLiveSession>) {
+    let keys: Vec<MonitorKey> = {
+        let mut cache =
+            lock_with_watch(&MONITOR_SESSION_CACHE, LOCK_NAME_MONITOR_SESSION_CACHE);
+        let mut hit = Vec::new();
+        cache.retain(|k, v| {
+            let same = Arc::ptr_eq(v, s);
+            if same {
+                hit.push(*k);
+            }
+            !same
+        });
+        hit
+    };
+    if keys.is_empty() {
+        return;
+    }
+    close_monitor_session(s);
+    {
+        let mut items = ITEM_CACHE.lock().unwrap();
+        for k in &keys {
+            items.remove(k);
+        }
+    }
+    {
+        let mut devs = DEVICE_CACHE.lock().unwrap();
+        for k in &keys {
+            devs.remove(k);
+        }
+    }
+    crate::nlog!("[capture][wgc] 预热起流失败 → 已失效显示器会话/设备/捕获项，等待捕获时重建");
+}
+
 /// 关闭活会话全部资源（帧 Close → 会话 Close → 池 Close），防显存泄漏。
 fn close_monitor_session(s: &MonitorLiveSession) {
     if let Some(f) = s.latest.lock().unwrap().take() {
@@ -1347,11 +1473,40 @@ fn new_capture_session(
 fn create_direct3d_device(monitor: &MonitorInfo) -> Result<IDirect3DDevice, CaptureError> {
     let mut cache = DEVICE_CACHE.lock().unwrap();
     let key = monitor_key(monitor);
-    let d3d_device = match cache.get(&key) {
-        Some(d) => d.clone(),
+    // 每次建会话/重建时重新解析当前输出所属适配器（标准 DXGI，不依赖厂商）：
+    // eGPU 插拔、混合 GPU 切换后 HMONITOR/矩形可能不变，但 LUID 已变。
+    let target = find_output_adapter(monitor);
+    let target_luid = target.as_ref().map(|(_, l)| *l);
+    let cached = cache.get(&key).cloned();
+    let d3d_device = match cached {
+        Some(c) => {
+            let healthy = unsafe { c.device.GetDeviceRemovedReason().is_ok() };
+            let same_adapter = target_luid.is_none_or(|t| t == c.luid);
+            if healthy && same_adapter {
+                c.device
+            } else {
+                // 设备可能来自已重置/已拔出的外接显卡，或显示器输出已改挂别的
+                // 适配器（LUID 变化）：paused/removed 设备在 CreateFreeThreaded
+                // 会一直报 0x887A0005，必须重建到当前适配器。
+                cache.remove(&key);
+                crate::nlog!(
+                    "[capture][wgc] 缓存 D3D11 设备失效（healthy={healthy} same_adapter={same_adapter} LUID {:?} → {:?}）→ 重建到当前输出适配器",
+                    c.luid, target_luid
+                );
+                let fresh = create_d3d11_device_for_monitor(monitor, &target)
+                    .ok_or(CaptureError::AllBackendsFailed)?;
+                let luid = adapter_luid_of_device(&fresh).unwrap_or((0, 0));
+                log_selected_adapter(monitor, &fresh);
+                cache.insert(key, CachedD3dDevice { device: fresh.clone(), luid });
+                fresh
+            }
+        }
         None => {
-            let d = create_d3d11_device(monitor).ok_or(CaptureError::AllBackendsFailed)?;
-            cache.insert(key, d.clone());
+            let d = create_d3d11_device_for_monitor(monitor, &target)
+                .ok_or(CaptureError::AllBackendsFailed)?;
+            let luid = adapter_luid_of_device(&d).unwrap_or((0, 0));
+            log_selected_adapter(monitor, &d);
+            cache.insert(key, CachedD3dDevice { device: d.clone(), luid });
             d
         }
     };
@@ -1380,45 +1535,132 @@ fn wrap_d3d_device(d3d_device: ID3D11Device) -> Result<IDirect3DDevice, CaptureE
     )
 }
 
-fn create_d3d11_device(monitor: &MonitorInfo) -> Option<ID3D11Device> {
+/// 解析显示器当前所属的输出适配器（标准 DXGI，不依赖厂商）：
+/// 优先按输出设备名（`\\.\DISPLAYn`，与 MonitorInfo.name 同源）精确匹配；
+/// 无设备名时按桌面坐标匹配。跳过软件适配器（Microsoft Basic Render Driver）。
+fn find_output_adapter(monitor: &MonitorInfo) -> Option<(IDXGIAdapter1, (u32, i32))> {
     unsafe {
-        // 混合 GPU：输出挂在哪个适配器，设备就建在哪个适配器
-        if let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() {
-            let mut adapter_i = 0u32;
-            while let Ok(adapter) = factory.EnumAdapters1(adapter_i) {
-                adapter_i += 1;
-                let mut output_i = 0u32;
-                while let Ok(output) = adapter.EnumOutputs(output_i) {
-                    output_i += 1;
-                    let Ok(desc) = output.GetDesc() else { continue };
-                    let r = desc.DesktopCoordinates;
-                    if r.left != monitor.rect.x
-                        || r.top != monitor.rect.y
-                        || (r.right - r.left) != monitor.rect.width
-                        || (r.bottom - r.top) != monitor.rect.height
-                    {
-                        continue;
-                    }
-                    let mut device = None;
-                    if D3D11CreateDevice(
-                        &adapter,
-                        D3D_DRIVER_TYPE_UNKNOWN,
-                        HMODULE::default(),
-                        D3D11_CREATE_DEVICE_FLAG(0),
-                        None,
-                        D3D11_SDK_VERSION,
-                        Some(&mut device),
-                        None,
-                        None,
-                    )
-                    .is_ok()
-                    {
-                        return device;
-                    }
+        let factory = CreateDXGIFactory1::<IDXGIFactory1>().ok()?;
+        let mut adapter_i = 0u32;
+        while let Ok(adapter) = factory.EnumAdapters1(adapter_i) {
+            adapter_i += 1;
+            let Ok(ad) = adapter.GetDesc1() else { continue };
+            // DXGI_ADAPTER_FLAG_SOFTWARE = 2：软件渲染适配器不能承载 WGC 捕获。
+            if (ad.Flags & 2) != 0 {
+                continue;
+            }
+            let mut output_i = 0u32;
+            while let Ok(output) = adapter.EnumOutputs(output_i) {
+                output_i += 1;
+                let Ok(odesc) = output.GetDesc() else { continue };
+                let nul = odesc
+                    .DeviceName
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(odesc.DeviceName.len());
+                let out_name = String::from_utf16_lossy(&odesc.DeviceName[..nul]);
+                let name_match = !monitor.name.is_empty()
+                    && out_name.eq_ignore_ascii_case(&monitor.name);
+                let r = odesc.DesktopCoordinates;
+                let rect_match = r.left == monitor.rect.x
+                    && r.top == monitor.rect.y
+                    && (r.right - r.left) == monitor.rect.width
+                    && (r.bottom - r.top) == monitor.rect.height;
+                if name_match || rect_match {
+                    let luid = (ad.AdapterLuid.LowPart, ad.AdapterLuid.HighPart);
+                    return Some((adapter, luid));
                 }
             }
         }
-        create_d3d11_device_default()
+        None
+    }
+}
+
+/// 设备实际所在适配器的 LUID（用来识别“输出改挂了另一块显卡”）。
+fn adapter_luid_of_device(device: &ID3D11Device) -> Option<(u32, i32)> {
+    unsafe {
+        let dxgi: IDXGIDevice = device.cast().ok()?;
+        let adapter = dxgi.GetAdapter().ok()?;
+        let desc = adapter.GetDesc().ok()?;
+        Some((desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart))
+    }
+}
+
+/// 创建 D3D11 设备：优先显示器输出所属适配器；失败再回退系统默认硬件适配器。
+/// 用 BGRA_SUPPORT（WinRT/Direct2D 互操作的标准要求；三种厂商统一走此路径）。
+fn create_d3d11_device_for_monitor(
+    monitor: &MonitorInfo,
+    target: &Option<(IDXGIAdapter1, (u32, i32))>,
+) -> Option<ID3D11Device> {
+    if let Some((adapter, _)) = target {
+        if let Some(d) = create_d3d11_device_on(Some(adapter)) {
+            return Some(d);
+        }
+        crate::nlog!(
+            "[capture][wgc] 在输出所属适配器上创建 D3D11 设备失败，回退默认硬件适配器（显示器 {}）",
+            monitor.name
+        );
+    }
+    create_d3d11_device_on(None)
+}
+
+fn create_d3d11_device_on(adapter: Option<&IDXGIAdapter1>) -> Option<ID3D11Device> {
+    unsafe {
+        let mut device = None;
+        let hr = match adapter {
+            Some(a) => D3D11CreateDevice(
+                a,
+                D3D_DRIVER_TYPE_UNKNOWN,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            ),
+            None => D3D11CreateDevice(
+                None::<&windows::Win32::Graphics::Dxgi::IDXGIAdapter>,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            ),
+        };
+        hr.ok()?;
+        device
+    }
+}
+
+/// 记录已选中的显卡（任意厂商统一：名称 / Vendor / Device / 显存 / LUID）。
+fn log_selected_adapter(monitor: &MonitorInfo, device: &ID3D11Device) {
+    unsafe {
+        if let Ok(dxgi) = device.cast::<IDXGIDevice>() {
+            if let Ok(adapter) = dxgi.GetAdapter() {
+                if let Ok(desc) = adapter.GetDesc() {
+                    let nul = desc
+                        .Description
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(desc.Description.len());
+                    let name = String::from_utf16_lossy(&desc.Description[..nul]);
+                    crate::nlog!(
+                        "[capture][wgc] D3D11 设备就绪：显示器 {} → 适配器「{}」Vendor=0x{:04X} Device=0x{:04X} 显存={}MB LUID={:08X}:{:08X}",
+                        monitor.name,
+                        name,
+                        desc.VendorId,
+                        desc.DeviceId,
+                        desc.DedicatedVideoMemory / (1024 * 1024),
+                        desc.AdapterLuid.HighPart as u32,
+                        desc.AdapterLuid.LowPart
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -1431,7 +1673,7 @@ fn create_d3d11_device_default() -> Option<ID3D11Device> {
             None::<&windows::Win32::Graphics::Dxgi::IDXGIAdapter>,
             D3D_DRIVER_TYPE_HARDWARE,
             HMODULE::default(),
-            D3D11_CREATE_DEVICE_FLAG(0),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             None,
             D3D11_SDK_VERSION,
             Some(&mut device),

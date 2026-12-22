@@ -963,6 +963,26 @@ pub(crate) fn refresh_overlay_union(app: &AppHandle) {
     }
 }
 
+/// 外接显卡/显示适配器热插拔（WM_DEVICECHANGE，DISPLAY_ADAPTER 接口）：
+/// 1) 不等显示器拓扑代际变化（HMONITOR/矩形可能不变），立即清空全部 WGC 设备/
+///    捕获项/会话缓存；2) 刷新拓扑：会话中则收口（旧快照/旧原生层已失效），停靠态
+///    重算并集；3) 800ms 后再做一次稳定态刷新，覆盖驱动/显示配置异步落定的窗口。
+pub(crate) fn on_display_adapter_changed(app: &AppHandle) {
+    core::capture::invalidate_capture_caches("device-change");
+    refresh_overlay_union(app);
+    let app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("egpu-hotplug-settle".into())
+        .spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(800));
+            let a = app.clone();
+            let _ = a.run_on_main_thread(move || {
+                core::capture::invalidate_capture_caches("device-change-settle");
+                refresh_overlay_union(&app);
+            });
+        });
+}
+
 /// 会话触发统一入口（热键/托盘共用；前置条件：调用方已 `session_try_enter` 成功）。
 /// 2026-12-09 删除「截图延迟」：实测无用（热键本身就是"等我按下去的那一刻"），
 /// 连带倒计时遮罩/权威计时/COUNTDOWN_PENDING 一并移除，不留死代码。

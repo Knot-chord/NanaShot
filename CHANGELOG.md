@@ -4,6 +4,38 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.7 — 外接显卡 / 多 GPU 热插拔与 WGC 设备恢复（2026-12-22）
+
+> **状态**：已发布 GitHub Release `v0.1.7`（安装包未代码签名）。包含 0.1.6 的全部改动。
+
+### 修复：外接显卡 / 混合显卡下的黑屏
+
+- **根因**：WGC 的 D3D11 设备此前按显示器长期缓存；外接显卡接入/移除或 Lightroom 等重 GPU 负载触发驱动重置后，设备被暂停（`0x887A0005`）或首次帧池分配 OOM（`0x8007000E`）。旧逻辑在预热线程里每 3 秒复用同一个坏设备，首次热键又直接降级 DXGI，表现为唤醒黑屏；日志里同时可见 LrC 上第一次失败、第二次热键重建成功。
+- 现在标准 DXGI/WGC 路径统一处理（不依赖 AMD / Intel / NVIDIA 厂商专用逻辑）：
+  - **显示适配器热插拔通知**：向 Windows 注册 `GUID_DEVINTERFACE_DISPLAY_ADAPTER` 设备接口通知；外接显卡接入/移除时立即清空全部 WGC 缓存（显示器会话、窗口会话、D3D 设备、捕获项）、刷新显示器拓扑；若正处于截图会话则收口旧会话（旧快照失效），下一热键重建；800ms 后再做一次稳定态刷新。
+  - **设备健康检查**：缓存 D3D11 设备使用前调用 `GetDeviceRemovedReason`，失败即丢弃并重建。
+  - **首建 / 预热失败清坏设备**：显示器会话首建起流失败、预热起流失败都立即失效对应设备/捕获项/会话，不再每 3 秒撞同一个 paused 设备。
+  - **首次抓帧重建重试**：WGC 起流失败时清缓存、等待 120ms 后用新设备重试一次，仍失败才降级 DXGI；窗口捕获快速路径失败也清会话重试一次。
+  - **输出适配器 LUID 校验**：缓存设备记录实际 DXGI 适配器 LUID；重建会话时重新解析显示器当前输出所属适配器，LUID 变化即重建（即使 HMONITOR/矩形未变）。
+  - **通用适配器选择**：标准 DXGI 枚举、跳过软件渲染适配器；按输出设备名优先（`\\.\\DISPLAYn`）、矩形兜底匹配；在输出所属适配器上以 `D3D11_CREATE_DEVICE_BGRA_SUPPORT` 创建设备；失败回退系统默认硬件适配器；日志记录选中适配器名称、Vendor/Device ID、显存、LUID。
+- 说明：本机主屏实际由 Intel Arc 140T 驱动，外接 AMD RX 7800M 主要负责 Lightroom 等计算；WGC 应跟随主屏输出所属适配器（Intel），而不是盲目选外接卡。
+
+### 验证
+
+- 用户实机连续插拔外接显卡：日志确认显示适配器移除/接入通知均到达，清缓存后每次 `Shift+F1` 均以 `backend=Wgc` 成功重建（Lightroom 前台也成功），未再降级 DXGI。
+- 开发版故障注入（模拟首次抓帧设备失效）→ 清缓存重建 → 真实抓帧/保存成功，`backend=Wgc`；注入代码已移除。
+- 最终开发版真实 `Shift+F1` → 框选 → Enter → 保存成功：`adapter-selection-test\屏幕截图_2026-12-22_201545.png`（214,540 B），日志显示选中主屏所属 Intel Arc 140T；适配器名称/Vendor/Device/显存/LUID 记录正常。
+- `cargo test --lib`：296 passed / 25 ignored；clippy `-D warnings` 通过；回归守卫 **66 条**通过（包含 WGC 设备恢复、热插拔通知、缓存全失效与适配器选择守卫）。
+- `verify-all.ps1`（应用 0.1.7）：全过——vue-tsc / screen-ui / check-motion / check-known-defects **66** / clippy `-D warnings` / cargo test **296 passed / 25 ignored** / GPU smoke **25 passed** / build。
+- release 构建：`release-build.ps1` 成功（NSIS 安装包 + 便携 zip，`custom-protocol` 指纹校验通过）。
+  - `NanaShot-Setup-0.1.7-x64.exe`（17,492,246 B）SHA256 `a63706f1dbdf93802d61a9e106dd423e703a5e0f70919a168522c4ce50fb942c`
+  - 便携主 exe SHA256 `432a7091cd3ef6355678df605ebf1679fa9244a3e5f3faeb2c11e94511efd6b1`
+  - `NanaShot-0.1.7-windows-x64-portable.zip`（SHA256 见 GitHub Release 资产与 `发布产物/编译产物`）
+- release 安装版实机：silent 安装 0.1.7 → `%LOCALAPPDATA%\NanaShot\NanaShot.exe` 版本 0.1.7 → 启动 URL `http://tauri.localhost/`（未监听 1420）→ 日志确认显示适配器热插拔通知注册、D3D11 设备选中主屏所属 Intel Arc 140T（Vendor 0x8086 Device 0x7D51）→ 设置页模板 `屏幕截图_{日期}_{时间}`、预览 `屏幕截图_2026-12-22_203106.png`、无正则。
+- release 安装版真实抓帧：Shift+F1 → 真实鼠标框选 1000×700 → Enter → 保存成功：`D:\dsh_data\readme-shots\fast\release-0.1.7-test\屏幕截图_2026-12-22_203122.png`（271,320 B），日志 `backend=Wgc`；测试后设置已恢复默认推荐值。
+
+---
+
 ## 0.1.6 — 统一命名输入、实时预览与设置页整理（2026-12-17）
 
 > **状态**：已发布 GitHub Release `v0.1.6`（安装包未代码签名）。包含 0.1.1–0.1.5 的全部修复与改动。

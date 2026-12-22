@@ -23,8 +23,8 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::core::{GUID, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -37,9 +37,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClassNameW, GetForegroundWindow,
     GetMessageW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, PostMessageW,
-    PostQuitMessage, RegisterClassW, SendMessageTimeoutW, ShowWindowAsync, SW_HIDE,
+    PostQuitMessage, RegisterClassW, RegisterDeviceNotificationW, SendMessageTimeoutW,
+    ShowWindowAsync, DEVICE_NOTIFY_WINDOW_HANDLE, DEV_BROADCAST_DEVICEINTERFACE_W,
+    DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE, DBT_DEVTYP_DEVICEINTERFACE, SW_HIDE,
     TranslateMessage, MSG, SMTO_ABORTIFHUNG, WINDOW_EX_STYLE, WM_APP, WM_DISPLAYCHANGE,
-    WM_HOTKEY, WM_INPUT, WNDCLASSW, WS_EX_TOOLWINDOW,
+    WM_HOTKEY, WM_INPUT, WM_DEVICECHANGE, WNDCLASSW, WS_EX_TOOLWINDOW,
 };
 
 /// 热键 ID（消息窗上唯一注册一个热键）
@@ -50,6 +52,11 @@ const HOTKEY_ID_BURST: i32 = 4;
 /// 统一强制退出（应急解套）热键 ID：常驻注册（启动即注、永不自动注销），与本窗
 /// 其余键同一消息线程处理。默认 Ctrl+Alt+Esc。
 const HOTKEY_ID_EMERG: i32 = 5;
+/// GUID_DEVINTERFACE_DISPLAY_ADAPTER —— 外接显卡/显示适配器热插拔通知。
+/// 与 `windows::Win32::Devices::Display::GUID_DEVINTERFACE_DISPLAY_ADAPTER` 同值；
+/// 本地定义避免为单个 GUID 额外引入 Win32_Devices_Display feature。
+const GUID_DEVINTERFACE_DISPLAY_ADAPTER: GUID =
+    GUID::from_u128(0x5b45201d_f2f2_4f3b_85bb_30ff1f953599);
 /// VK_ESCAPE（应急键主键）。
 const VK_ESCAPE: u32 = 0x1B;
 /// 心跳探测消息（缺口 5 存活矩阵）：health 线程 PostMessage 唤醒消息窗，
@@ -1159,6 +1166,29 @@ fn create_msg_window() -> Result<isize, String> {
             None,
         )
         .map_err(|e| format!("CreateWindowExW 失败: {e}"))?;
+        // 注册显示适配器设备接口通知：eGPU 插拔时即使 HMONITOR/矩形不变，也能立即
+        // 失效捕获缓存并刷新拓扑；只订阅 DISPLAY_ADAPTER，避免 USB 等无关设备打断会话。
+        let filter = DEV_BROADCAST_DEVICEINTERFACE_W {
+            dbcc_size: std::mem::size_of::<DEV_BROADCAST_DEVICEINTERFACE_W>() as u32,
+            dbcc_devicetype: DBT_DEVTYP_DEVICEINTERFACE.0,
+            dbcc_reserved: 0,
+            dbcc_classguid: GUID_DEVINTERFACE_DISPLAY_ADAPTER,
+            dbcc_name: [0],
+        };
+        match RegisterDeviceNotificationW(
+            HANDLE(hwnd.0),
+            &filter as *const _ as *const core::ffi::c_void,
+            DEVICE_NOTIFY_WINDOW_HANDLE,
+        ) {
+            Ok(h) => {
+                // 窗口生命周期 = 进程生命周期；句柄常驻避免提前注销。
+                let _ = h;
+                crate::nlog!("[display] 已注册显示适配器热插拔通知（GUID_DEVINTERFACE_DISPLAY_ADAPTER）");
+            }
+            Err(e) => {
+                crate::nlog!("[display] 注册显示适配器热插拔通知失败: {e:?}");
+            }
+        }
         Ok(hwnd.0 as isize)
     }
 }
@@ -1360,6 +1390,31 @@ unsafe fn msg_wnd_proc_inner(
             let _ = app.clone().run_on_main_thread(move || {
                 crate::refresh_overlay_union(&app);
             });
+        }
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    if msg == WM_DEVICECHANGE {
+        let ev = wparam.0 as u32;
+        if (ev == DBT_DEVICEARRIVAL || ev == DBT_DEVICEREMOVECOMPLETE) && lparam.0 != 0 {
+            // 设备接口通知（DBT_DEVTYP_DEVICEINTERFACE）：核对 GUID 确实是显示适配器；
+            // USB/蓝牙/音量等其它设备变化不打断当前截图会话。
+            let is_display_adapter = unsafe {
+                let p = lparam.0 as *const DEV_BROADCAST_DEVICEINTERFACE_W;
+                (*p).dbcc_devicetype == DBT_DEVTYP_DEVICEINTERFACE.0
+                    && (*p).dbcc_classguid == GUID_DEVINTERFACE_DISPLAY_ADAPTER
+            };
+            if is_display_adapter {
+                crate::nlog!(
+                    "[display] WM_DEVICECHANGE 显示适配器{}（0x{ev:x}）→ 失效捕获缓存并刷新拓扑",
+                    if ev == DBT_DEVICEARRIVAL { "接入" } else { "移除" }
+                );
+                if let Some(app) = APP.get() {
+                    let app = app.clone();
+                    let _ = app.clone().run_on_main_thread(move || {
+                        crate::on_display_adapter_changed(&app);
+                    });
+                }
+            }
         }
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }

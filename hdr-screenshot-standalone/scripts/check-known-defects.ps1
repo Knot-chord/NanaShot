@@ -728,6 +728,31 @@ Assert-True "设置页提权重启（UAC runas + 等旧实例退出 + 已管理�
    $settingsVue.Contains('restartAsAdmin') -and
    $settingsVue.Contains('提权重启'))
 
+# 56) 外接显卡 WGC 设备丢失恢复：缓存设备健康检查 + 首建失败清坏设备 +
+#     预热失败立即失效缓存 + 首次抓帧失败重建重试一次（不直接掉 DXGI）。
+$wgcRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $tauri "core\capture\wgc.rs")
+$hotkeyRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $tauri "hotkey_win.rs")
+$libRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $tauri "lib.rs")
+Assert-True "外接显卡 WGC 设备丢失恢复（健康检查/失效缓存/首次抓帧重建重试）" `
+  ($wgcRaw.Contains('.GetDeviceRemovedReason().is_ok()') -and
+   $wgcRaw.Contains('capture_fast_impl(monitor, policy, false)') -and
+   $wgcRaw.Contains('evict_monitor_session_arc(&s)') -and
+   $wgcRaw.Contains('显示器会话首建起流失败 → 丢弃捕获项/设备缓存') -and
+   $wgcRaw.Contains('空闲会话起流失败 → 清理会话/设备缓存') -and
+   $wgcRaw.Contains('窗口捕获快速路径失败 → 清会话重建重试一次') -and
+   $wgcRaw.Contains('预热起流失败 → 已失效显示器会话/设备/捕获项') -and
+   -not $wgcRaw.Contains('NLS_WGC_TEST_FAIL_FIRST_CAPTURE') -and
+   $wgcRaw.Contains('pub fn invalidate_all_capture_caches(') -and
+   $hotkeyRaw.Contains('RegisterDeviceNotificationW(') -and
+   $hotkeyRaw.Contains('WM_DEVICECHANGE') -and
+   $hotkeyRaw.Contains('GUID_DEVINTERFACE_DISPLAY_ADAPTER') -and
+   $libRaw.Contains('pub(crate) fn on_display_adapter_changed(') -and
+   $libRaw.Contains('invalidate_capture_caches("device-change")') -and
+   $wgcRaw.Contains('find_output_adapter(monitor)') -and
+   $wgcRaw.Contains('adapter_luid_of_device(&fresh)') -and
+   $wgcRaw.Contains('D3D11_CREATE_DEVICE_BGRA_SUPPORT') -and
+   $wgcRaw.Contains('log_selected_adapter(monitor, &fresh)'))
+
 ""
 "结果: $checks 条断言，$fail 条失败"
 if ($fail -gt 0) { exit 1 }

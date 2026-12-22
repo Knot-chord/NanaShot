@@ -101,6 +101,12 @@ pub fn prewarm_monitor_sessions() {
     }
 }
 
+/// 外接显卡/显示适配器热插拔信号（WM_DEVICECHANGE）：立即丢弃全部 WGC 缓存，
+/// 避免 HMONITOR/矩形未变但 GPU 输出适配器已切换时继续使用旧设备。
+pub fn invalidate_capture_caches(reason: &str) {
+    wgc::invalidate_all_capture_caches(reason);
+}
+
 /// 降频预热控制器（P1-b，用户裁定 B「降频预热」）：常驻线程入口，**阻塞运行**，
 /// 由壳层 setup 的 prewarm 线程承载（不可在主/UI 线程调用）。
 ///
