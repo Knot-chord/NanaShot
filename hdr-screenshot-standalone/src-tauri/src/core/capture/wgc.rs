@@ -299,7 +299,7 @@ pub fn invalidate_all_capture_caches(reason: &str) {
 // - **空闲停流**：租约过期即关帧池+关会话（WinRT 无 StopCapture，且实测同一帧池
 //   关会话后 CreateCaptureSession 恒失败 → 池与会话同生共死）。空闲期零产帧 →
 //   dwm 回到基线（实测待机 29.3% → 0.17~0.34%）；
-// - **间歇刷新（N 可配置，默认 3000ms）**：流已停且距上次刷新 ≥ N → 起流取一帧
+// - **间歇刷新（N 可配置，默认 0 = 关闭）**：流已停且距上次刷新 ≥ N → 起流取一帧
 //   后立即停流。作用是保持会话热态/自检（显示器模式切换、驱动重置能提前发现
 //   并在下一次唤醒前重建），代价 = 每 N ms 一次起流窗口（实测 avg 10.3ms /
 //   max 12ms，占空比 ≈0.3%，折算 dwm ≈0.1%）。
@@ -309,9 +309,11 @@ pub fn invalidate_all_capture_caches(reason: &str) {
 // 代价实测（单屏 2880x1800 HDR，同一 A/B 协议）：cap_ms 17~21 → 33~36（+10~16ms，
 // 其中等首帧 6~11ms、建池+建会话 ~5ms），远低于「≤+90ms」上限、也守住了 +30ms 量级。
 
-/// 间歇刷新默认周期 N（ms）：目标「待机 dwm ≤5%」下取 3s——探针窗口实测
-/// avg 10.3ms / max 12ms（占空比 ≈0.3%），按满载 24.5~29.3% 折算 ≈0.1% 均摊。
-pub(crate) const DEFAULT_PREWARM_REFRESH_MS: u64 = 3000;
+/// 间歇刷新默认周期 N（ms）。2026-12-28 默认改为 0（关闭）：每 3 秒一次的
+/// WGC 起流/停止会让部分显卡驱动的鼠标光标闪烁，并在登录阶段与其他启动程序
+/// 争用 GPU/DWM（实测日志单日 2 万+ 次刷新、上千条无帧 WARN）。唤醒路径本身
+/// 按需起流（~10–30ms）；NLS_WGC_PREWARM_REFRESH_MS 仍可显式开启调试。
+pub(crate) const DEFAULT_PREWARM_REFRESH_MS: u64 = 0;
 /// 空闲停流阈值默认值（ms）：最近一次捕获请求后此时长内不再停流（覆盖连拍
 /// 节奏与滚动取帧的空档，避免交互中途停/起流）。
 pub(crate) const DEFAULT_IDLE_STOP_MS: u64 = 800;
@@ -384,7 +386,7 @@ fn env_u64(key: &str, default: u64) -> u64 {
 }
 
 /// 生效的降频预热参数（环境变量可配，启动时读一次）：
-/// - `NLS_WGC_PREWARM_REFRESH_MS`：间歇刷新周期 N（默认 3000；0 = 关闭间歇刷新）
+/// - `NLS_WGC_PREWARM_REFRESH_MS`：间歇刷新周期 N（默认 0 = 关闭；>0 显式开启）
 /// - `NLS_WGC_IDLE_STOP_MS`：空闲停流阈值（默认 800）
 pub(crate) fn prewarm_config() -> PrewarmConfig {
     let (refresh, idle_stop) = clamp_prewarm_ms(
@@ -1872,7 +1874,8 @@ mod tests {
         assert!(idle_stop > first);
         assert!(idle_stop > restart);
         assert!(restart > probe);
-        // N 必须远大于一次探针窗口：否则探针窗口互相重叠（占空比失控）
-        assert!(refresh >= 4 * probe);
+        // 默认关闭（0）；若显式开启周期探针，N 必须远大于一次探针窗口，
+        // 否则探针窗口互相重叠（占空比失控）。
+        assert!(refresh == 0 || refresh >= 4 * probe);
     }
 }

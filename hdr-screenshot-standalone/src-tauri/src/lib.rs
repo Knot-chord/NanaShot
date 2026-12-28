@@ -627,6 +627,9 @@ pub fn run() {
             // 空闲停流 + 每 N ms 一次「起流→取一帧→停流」间歇刷新（默认 N=3s，
             // 可配）。捕获项/设备仍跨会话常驻，唤起只付"重建池+会话+首帧"
             // ≈15~25ms，不付建捕获项/设备的 30~150ms。
+            // 2026-12-28：开机自启路径不做启动 WGC 建池/预热——登录阶段把 GPU/DWM
+            // 让给其他启动应用；首次热键再按需建池（实测 ~10–30ms 量级）。
+            if !is_autostart_launch() {
             std::thread::spawn(move || {
                 let t_prewarm = Instant::now();
                 set_thread_low_priority();
@@ -653,6 +656,16 @@ pub fn run() {
                 // P1-b：建池完成后由本线程常驻运行降频预热控制器（阻塞，低优先级）。
                 core::capture::run_prewarm_controller();
             });
+            }
+
+            // 既有登录自启任务迁移：PT10S → PT30S（release 且已提升时静默执行；
+            // 只在任务动作确实指向当前 exe 时更新，避免 debug/便携版改错任务）。
+            if !cfg!(debug_assertions) {
+                std::thread::spawn(|| {
+                    set_thread_low_priority();
+                    crate::core::sys::autostart::refresh_definition_if_needed();
+                });
+            }
 
             // overlay 页面预热（2026-11-29 按 Tauri 官方 splashscreen 模式重构）：
             // 窗口在 tauri.conf 里配 `url: index.html`——**由 Tauri 自己加载**，与
@@ -1815,9 +1828,20 @@ fn create_settings_window(app: &AppHandle) -> bool {
 }
 
 
+/// 是否由计划任务 `--autostart` 静默拉起（登录自启路径，不做 WGC 预热/设置窗预创建）。
+pub(crate) fn is_autostart_launch() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| std::env::args().skip(1).any(|a| a == "--autostart"))
+}
+
 /// overlay 页面握手完成后再预创建设置窗：避免设置 WebView 建窗/加载与
 /// overlay 首航抢占主线程和 WebView2 资源，拉长 overlay 握手时间。只执行一次。
 pub(crate) fn maybe_precreate_settings(app: &AppHandle) {
+    // 开机自启：不预建设置窗（第二个 WebView2 + React 初始化）以免拖慢/干扰
+    // 其他登录启动项；用户在第一次打开设置时按需创建即可（惰性创建路径不变）。
+    if is_autostart_launch() {
+        return;
+    }
     static STARTED: AtomicBool = AtomicBool::new(false);
     if STARTED.swap(true, Ordering::SeqCst) {
         return;

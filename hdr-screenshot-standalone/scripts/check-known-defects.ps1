@@ -753,6 +753,19 @@ Assert-True "外接显卡 WGC 设备丢失恢复（健康检查/失效缓存/首
    $wgcRaw.Contains('D3D11_CREATE_DEVICE_BGRA_SUPPORT') -and
    $wgcRaw.Contains('log_selected_adapter(monitor, &fresh)'))
 
+# 57) 空闲不周期性 WGC 抓帧（防鼠标闪烁/常驻 GPU 负担）；--autostart 轻量启动
+#     （不做 WGC 预热、不预建设置窗）；既有自启任务登录延迟迁移 10s → 30s。
+$autostartRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $tauri "core\sys\autostart.rs")
+Assert-True "空闲不周期 WGC 抓帧 + 自启轻量启动（防鼠标闪烁/启动争用）" `
+  ($wgcRaw.Contains('DEFAULT_PREWARM_REFRESH_MS: u64 = 0;') -and
+   $wgcRaw.Contains('N=0 = 关闭间歇刷新，仅空闲停流') -and
+   $libRaw.Contains('pub(crate) fn is_autostart_launch()') -and
+   $libRaw.Contains('if !is_autostart_launch() {') -and
+   $libRaw.Contains('if is_autostart_launch() {') -and
+   $libRaw.Contains('refresh_definition_if_needed') -and
+   $autostartRaw.Contains('<Delay>PT30S</Delay>') -and
+   $autostartRaw.Contains('refresh_definition_if_needed'))
+
 ""
 "结果: $checks 条断言，$fail 条失败"
 if ($fail -gt 0) { exit 1 }

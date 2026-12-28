@@ -4,6 +4,41 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.8 — 修复空闲鼠标闪烁与开机自启争用（2026-12-28）
+
+> **状态**：已发布 GitHub Release `v0.1.8`（安装包未代码签名）。包含 0.1.7 的全部改动。
+
+### 修复：日常空闲鼠标闪烁 / 常驻 GPU 负担
+
+- **根因**：P1-b「降频预热」默认 `NLS_WGC_PREWARM_REFRESH_MS=3000`，空闲时每 3 秒执行一次 `CreateFreeThreaded → StartCapture → 取一帧 → 停流`。实测日志单日刷新 **2.5 万次**，并出现上千条「间歇刷新取帧超时（200ms，起流后无帧）」WARN（12-27 单日 1,743 条 / 12-26 WARN 日志 938 KB）。周期性的 WGC 起流/停流会让部分显卡驱动的硬件鼠标光标闪烁；同时持续占用 GPU/DWM，开机登录阶段也与其他启动程序争用资源。
+- 修复：**默认关闭周期性 WGC 探针（`DEFAULT_PREWARM_REFRESH_MS = 0`）**。空闲 800ms 后停流，待机零 WGC 抓帧；首次热键按需起流重建（开发版实测约 10–30ms）。仍可用 `NLS_WGC_PREWARM_REFRESH_MS` 显式开启用于调试/对照。
+
+### 修复：开机自启导致其他应用启动失败/缓慢
+
+- **根因**：`--autostart` 登录自启路径此前与正常启动完全一样：立即创建 WGC 常驻会话并开始预热、overlay 就绪后预创建第二个 WebView2（设置窗），同时任务在登录后仅 10s 启动；登录高负载阶段与其他自启程序争 GPU/CPU/WebView2 初始化资源。
+- 修复：
+  - `--autostart` 路径**不创建 WGC 预热线程**（不建池、不探针、不预热着色器）；首次截图按需懒建（实测成功）。
+  - `--autostart` 路径**不预建设置窗**（不创建第二个 WebView2）；设置窗仍按需惰性创建，首次打开设置可用。
+  - 开机自启任务登录延迟默认 **PT10S → PT30S**；release 版启动时会在已提升权限且任务动作指向当前 exe 的前提下，自动迁移既有任务到 PT30S（debug/便携版不会改错任务）。
+  - 结果：开发版 `--autostart` 实测 `setup 完成 404 ms`（修复前约 2.6–4.9s，另有 WGC 建池 562ms 与设置窗预创建），无 WGC 预热、无设置窗预创建；首次 Shift+F1 懒建 WGC 并保存成功。
+
+### 验证
+
+- 开发版实测：正常启动日志 `间歇刷新 N=0ms，空闲停流阈值=800ms`；持续运行后无周期性 60s 预热日志/无 WGC 取帧超时 WARN。
+- 开发版 `--autostart` 实测：无 `WGC 常驻会话建池`、无 `预创建设置窗`；热键懒建 WGC 成功并保存 `autostart-light-test\屏幕截图_2026-12-28_080904.png`（203,486 B）。
+- `verify-all.ps1`（应用 0.1.8）：全过——vue-tsc / screen-ui / check-motion / check-known-defects **67** / clippy `-D warnings` / cargo test **296 passed / 25 ignored** / GPU smoke **25 passed** / build。
+- release 构建：`release-build.ps1` 成功（NSIS 安装包 + 便携 zip，`custom-protocol` 指纹校验通过）。
+  - `NanaShot-Setup-0.1.8-x64.exe`（17,513,574 B）SHA256 `6e07b3aa37d7cc93a592cc551ca0facbec5cb61caa6a4e92b8aad00feb4da8f7`
+  - 便携主 exe SHA256 `7069262faff67927b53a11d09c2cc0fc37e05194a090ebd7598c34fc3a23bfe8`
+  - `NanaShot-0.1.8-windows-x64-portable.zip`（SHA256 见 GitHub Release 资产与 `发布产物/编译产物`）
+- release 安装版（silent 安装 0.1.8 → `%LOCALAPPDATA%\NanaShot\NanaShot.exe` 版本 0.1.8）：
+  - 实际 `schtasks /Run /TN NanaShotAutostart` 走 `--autostart`：日志 `setup 完成 402 ms`，无 WGC 常驻建池/无周期性预热/无设置窗预创建；随后日志确认 `[autostart] 既有计划任务已迁移：登录延迟 PT30S`，任务 XML 的 Delay 从 `PT10S` 变为 `PT30S`。
+  - 正常启动（安装版）：`setup 完成 353 ms`、预创建设置窗正常；控制器日志 `间歇刷新 N=0ms，空闲停流阈值=800ms`；运行 10s 后无任何周期性 WGC 预热/取帧超时日志（不再每 3s 抓一帧）。
+  - release 实机抓帧保存：真实 `Shift+F1` → 真实鼠标框选 1000×700 → Enter → 保存成功：`release-0.1.8-test\屏幕截图_2026-12-28_081810.png`（423,496 B），日志 `backend=Wgc`、`session cap_ms=45`。
+- 测试后设置已恢复默认推荐值。
+
+---
+
 ## 0.1.7 — 外接显卡 / 多 GPU 热插拔与 WGC 设备恢复（2026-12-22）
 
 > **状态**：已发布 GitHub Release `v0.1.7`（安装包未代码签名）。包含 0.1.6 的全部改动。

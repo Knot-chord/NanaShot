@@ -45,7 +45,7 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// 开机自启任务 XML：登录触发（延迟 10s）+ **允许电池供电启动** + 无执行时限 +
+/// 开机自启任务 XML：登录触发（延迟 30s）+ **允许电池供电启动** + 无执行时限 +
 /// 固定工作目录。schtasks 命令行无电池开关，只有 XML 能表达。
 fn task_xml(command: &str, arguments: &str, workdir: &str, sid: &str) -> String {
     format!(
@@ -84,7 +84,7 @@ fn task_xml(command: &str, arguments: &str, workdir: &str, sid: &str) -> String 
     <LogonTrigger>
       <Enabled>true</Enabled>
       <StartBoundary>2020-01-01T00:00:00</StartBoundary>
-      <Delay>PT10S</Delay>
+      <Delay>PT30S</Delay>
     </LogonTrigger>
   </Triggers>
   <Actions Context="Author">
@@ -141,7 +141,7 @@ fn xml_enabled(xml: &str) -> bool {
 
 /// 查询开机自启状态：任务不存在（或查询失败）→ None；存在 → Some(是否启用)。
 /// 存在性 = schtasks /Query 退出码（0 = 存在）。
-pub fn get() -> Option<bool> {
+fn task_xml_text() -> Option<String> {
     let out = Command::new("schtasks")
         .args(["/Query", "/TN", AUTOSTART_TASK, "/XML"])
         .creation_flags(CREATE_NO_WINDOW)
@@ -150,8 +150,32 @@ pub fn get() -> Option<bool> {
     if !out.status.success() {
         return None;
     }
-    let xml = stdout_to_string(&out.stdout);
-    Some(xml_enabled(&xml))
+    Some(stdout_to_string(&out.stdout))
+}
+
+pub fn get() -> Option<bool> {
+    Some(xml_enabled(&task_xml_text()?))
+}
+
+/// 2026-12-28：既有任务的登录延迟从 PT10S 迁移到 PT30S（只更新本 exe 自己
+/// 对应的 release 任务；需提升权限）。登录后把启动窗口让给其他自启程序，
+/// 降低 GPU/WebView2 同时初始化造成的卡顿或启动失败。
+pub fn refresh_definition_if_needed() {
+    if cfg!(debug_assertions) || !crate::core::sys::admin::is_elevated() {
+        return;
+    }
+    let Some(xml) = task_xml_text() else { return };
+    if !xml_enabled(&xml) || xml.contains("<Delay>PT30S</Delay>") {
+        return;
+    }
+    let Ok((command, _, _)) = autostart_action() else { return };
+    if !xml.to_lowercase().contains(&xml_escape(&command).to_lowercase()) {
+        return;
+    }
+    match set(true) {
+        Ok(()) => crate::nlog!("[autostart] 既有计划任务已迁移：登录延迟 PT30S"),
+        Err(e) => crate::nlog_warn!("[autostart] 计划任务延迟迁移失败: {e}"),
+    }
 }
 
 /// 自启动作按“设置自启时所在的构建”决定：

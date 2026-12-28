@@ -111,9 +111,9 @@ pub fn invalidate_capture_caches(reason: &str) {
 /// 由壳层 setup 的 prewarm 线程承载（不可在主/UI 线程调用）。
 ///
 /// 语义：租约期内保持流运行（交互/连拍/滚动取帧零额外延迟）；租约过期停流
-/// （待机 dwm 回到基线）；每 N ms 一次「起流→取一帧→停流」间歇刷新（保持会话
-/// 热态/自检）。N 与租约阈值由 wgc 侧读环境变量（NLS_WGC_PREWARM_REFRESH_MS /
-/// NLS_WGC_IDLE_STOP_MS，默认 3000 / 800 ms；N=0 = 关闭间歇刷新）。
+/// （待机 dwm 回到基线）；N>0 时才有每 N ms 一次「起流→取一帧→停流」探针
+/// （默认 N=0 关闭，避免空闲时周期 WGC 抓帧导致鼠标闪烁/启动争用）。N 与租约阈值由 wgc 侧读环境变量（NLS_WGC_PREWARM_REFRESH_MS /
+/// NLS_WGC_IDLE_STOP_MS，默认 0 / 800 ms；N=0 = 关闭周期性探针，仅空闲停流）。
 pub fn run_prewarm_controller() {
     wgc::run_prewarm_controller();
 }
