@@ -156,6 +156,9 @@ pub struct Settings {
     pub capture_cursor: bool,
     /// 截图完成后：true = 保存成功后自动关闭面板（文档「截图完成后」）
     pub close_after_save: bool,
+    /// 确认选区后：true = 按默认保存设置保存后直接退出（不进入标记界面）；
+    /// false（默认）= 进入标记界面继续编辑。
+    pub confirm_direct_exit: bool,
     /// 保存目录（空串 = 默认图片目录）
     pub save_dir: String,
     /// 日志目录（空串 = 默认：dev 项目根 logs/ · release exe 同目录 logs/）
@@ -213,6 +216,7 @@ impl Default for Settings {
             emergency_hotkey: "Ctrl+Alt+Esc".to_string(),
             capture_cursor: false,
             close_after_save: false,
+            confirm_direct_exit: false,
             save_dir: String::new(),
             log_dir: String::new(),
             png_depth: 16,
@@ -270,6 +274,7 @@ pub struct SettingsPatch {
     pub emergency_hotkey: Option<String>,
     pub capture_cursor: Option<bool>,
     pub close_after_save: Option<bool>,
+    pub confirm_direct_exit: Option<bool>,
     pub save_dir: Option<String>,
     pub log_dir: Option<String>,
     pub png_depth: Option<u8>,
@@ -421,6 +426,9 @@ impl ConfigState {
         }
         if let Some(close_after_save) = patch.close_after_save {
             s.close_after_save = close_after_save;
+        }
+        if let Some(confirm_direct_exit) = patch.confirm_direct_exit {
+            s.confirm_direct_exit = confirm_direct_exit;
         }
         if let Some(save_dir) = patch.save_dir {
             s.save_dir = save_dir;

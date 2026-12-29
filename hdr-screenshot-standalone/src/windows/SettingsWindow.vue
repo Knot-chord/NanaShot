@@ -101,6 +101,8 @@ interface SettingsShape {
   emergencyHotkey: string;
   captureCursor: boolean;
   closeAfterSave: boolean;
+  /** 确认选区后：false（默认）= 进入标记界面；true = 按默认保存设置保存后直接退出 */
+  confirmDirectExit: boolean;
   saveDir: string;
   logDir: string;
   pngDepth: number;
@@ -151,6 +153,7 @@ const settings = ref<SettingsShape>({
   emergencyHotkey: "Ctrl+Alt+Esc",
   captureCursor: false,
   closeAfterSave: false,
+  confirmDirectExit: false,
   saveDir: "",
   logDir: "",
   pngDepth: 16,
@@ -1931,6 +1934,27 @@ onUnmounted(() => {
               >
                 <i />
               </button>
+            </div>
+
+            <div class="group-row">
+              <div class="row-text">
+                <h2>选择确认后</h2>
+                <p>进入标记界面编辑；或按当前默认保存设置保存后直接退出（不进入标记界面）</p>
+              </div>
+              <div class="seg" v-seg-pill>
+                <button
+                  :class="{ active: !settings.confirmDirectExit }"
+                  @click="patchSettings({ confirmDirectExit: false })"
+                >
+                  进入标记界面
+                </button>
+                <button
+                  :class="{ active: settings.confirmDirectExit }"
+                  @click="patchSettings({ confirmDirectExit: true })"
+                >
+                  直接退出
+                </button>
+              </div>
             </div>
 
             <div class="group-row">

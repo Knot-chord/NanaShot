@@ -358,6 +358,93 @@ export function useSessionFlow(ctx: UseSessionFlowCtx) {
     await confirmSelection("fullscreen");
   }
 
+  /** 确认后直接退出（设置项 confirmDirectExit=true）：
+   * 复用与标记界面「保存」相同的默认链路——region_resolve 决定内容类型、
+   * 按默认意图（HDR 内容全映射 / 纯 SDR 不映射、默认视图）拉一次 display plan，
+   * 然后无标注 save_capture → dismiss。保存成功才退出；失败回退进入标记界面。
+   * 返回 true = 本确认链已收口（成功或会话被外部接管）；false = 回退标记流程。 */
+  async function directSaveAndExit(
+    claim: number,
+    shapeForBackend: "rect" | "ellipse" | "free" | "window" | "fullscreen" | undefined,
+    prebuilt: string | undefined
+  ): Promise<boolean> {
+    const r = selPhysRect();
+    const shapeArg = shapeForBackend ?? sel.shape;
+    try {
+      await invoke<RegionMon>("begin_region_capture", { ...r, shape: shapeArg });
+    } catch (e) {
+      flog(`[save] 直接退出：选区确认失败（继续按当前选区默认保存）: ${String(e)}`, "warn");
+    }
+    if (!chainAlive(claim)) return true;
+    let plan: DisplayPlan | null = null;
+    try {
+      const res = await invoke<{ kind: string; path: string; screens?: ScreenResolve[] }>(
+        "region_resolve",
+        { x: r.x, y: r.y, w: r.w, h: r.h }
+      );
+      if (!chainAlive(claim)) return true;
+      const contentHdr = res.kind !== "pureSdr" && res.kind !== "";
+      const tier = (k: string): "all" | "none" => (k === "pureSdr" ? "none" : "all");
+      const screens = res.screens ?? [];
+      // 与标记界面默认初始化一致：HDR 屏默认全映射、纯 SDR 屏不映射；
+      // 单屏不传逐屏意图（避免逐屏表覆盖全局档），跨屏才逐屏传。
+      const screenMapping: Array<[number, number, "all" | "none"]> =
+        screens.length > 1
+          ? screens
+              .filter((s) => s.hdr)
+              .map(
+                (s) =>
+                  [s.mon_x, s.mon_y, tier(s.kind)] as [number, number, "all" | "none"]
+              )
+          : [];
+      plan = await invoke<DisplayPlan>("hdr_display_plan", {
+        contentHdr,
+        view: null,
+        mapping: tier(res.kind),
+        screenMapping,
+        region: [r.x, r.y, r.x + r.w, r.y + r.h],
+        landing: focusMon.valid
+          ? [focusMon.x, focusMon.y, focusMon.x + focusMon.w, focusMon.y + focusMon.h]
+          : null,
+        finalHdr: null,
+      });
+      flog(
+        `[save] 直接退出：默认 plan 就绪（kind=${res.kind} mapping=${tier(res.kind)} 屏=${screens.length}）`
+      );
+    } catch (e) {
+      flog(`[save] 直接退出：默认 plan 决议失败（后端按内容识别兜底）: ${String(e)}`, "warn");
+    }
+    if (!chainAlive(claim)) return true;
+    try {
+      const saved = await invoke<{
+        png: string;
+        jxr: string;
+        tiff: string;
+        region_apps: string[];
+      }>("save_capture", {
+        ...capturePayload(),
+        mode: captureMode.value,
+        annoEls: [],
+        plan: planArgOf(plan),
+      });
+      if (!chainAlive(claim)) return true;
+      const fmts = ["PNG", "JXR", "TIFF"]
+        .filter((_, i) => [saved.png, saved.jxr, saved.tiff][i])
+        .join(" + ");
+      flog(`[save] 确认后直接退出：默认保存成功（${fmts}）→ 关闭会话`);
+      if (prebuilt) URL.revokeObjectURL(prebuilt);
+      await dismiss();
+      return true;
+    } catch (e) {
+      flog(`[save] 确认后直接退出：默认保存失败 → 回退进入标记界面: ${String(e)}`, "error", {
+        source: "overlay",
+        code: "save.capture.failed",
+      });
+      showToast("默认保存失败，已进入标记界面", "error", "save.capture.failed");
+      return false;
+    }
+  }
+
   /** 确认 = 会话**唯一确认入口**（选区 ✓ / 窗口点击 / 全屏自动 全走这里）。
    *
    * 许可由状态表判定（只有 ready 能发起 confirm），且在**任何 await 之前**认领
@@ -381,6 +468,16 @@ export function useSessionFlow(ctx: UseSessionFlowCtx) {
     const claim = beginCapture();
     if (claim === null) return;
     try {
+      // 确认后行为模式（设置页「选择确认后」）：默认 false = 进入标记界面；
+      // true = 按当前默认保存设置直接保存并退出。读取失败按默认（进入标记）。
+      let directExit = false;
+      try {
+        const cfg = await invoke<{ confirmDirectExit?: boolean }>("get_settings");
+        directExit = cfg?.confirmDirectExit === true;
+      } catch (e) {
+        flog(`[save] 读取确认后模式设置失败（按默认进入标记界面）: ${String(e)}`, "warn");
+      }
+      if (!chainAlive(claim)) return;
       // 窗口模式：点击瞬间重抓（并回本链的第一步；此时已认领，不会两条重抓互踩
       // WINDOW_FRAME_TAKE 暂存帧）
       let prebuilt: string | undefined;
@@ -415,6 +512,12 @@ export function useSessionFlow(ctx: UseSessionFlowCtx) {
       }
       // 认领期间被取消/切模式/失焦 → 本链已被会话接管，退场（不落确认态）
       if (!chainAlive(claim)) return;
+      if (directExit) {
+        // 确认后直接退出：按默认设置保存并关闭，不进入标记界面。
+        // 保存失败时返回 false 并继续走下方现有标记流程（保留成品图，不丢截图）。
+        const handled = await directSaveAndExit(claim, shapeForBackend, prebuilt);
+        if (handled) return;
+      }
       // 阶段4 会话覆盖复位（新确认 = 新截图 = 重新决议）：在途预览/异步决议作废，
       // 处理方式回初始（region_resolve 返回后按第2/3/4层决议初始化选中项）。
       // 重确认保留裁定（2026-11-08 判据3）：resetStage4 清空前先取逐屏快照，
@@ -1519,8 +1622,7 @@ export function useSessionFlow(ctx: UseSessionFlowCtx) {
    * - `mappingEffective`：该屏 M 是否生效（仅 HDR 内容以 SDR 看 / 落 SDR 屏）。
    *   保存格式 F 只按生效映射档判定：HDR 预览不映射 → 保留 HDR 容器；全映射仅 PNG。
    * 映射结论未建立（窗口模式/决议未回）→ undefined，后端走内容识别兜底（旧行为）。 */
-  function planArg() {
-    const p = displayPlan.value;
+  function planArgOf(p: DisplayPlan | null) {
     if (!p) return undefined;
     return {
       pngMapped: p.pngMapped,
@@ -1532,6 +1634,9 @@ export function useSessionFlow(ctx: UseSessionFlowCtx) {
         mappingEffective: s.mappingEffective,
       })),
     };
+  }
+  function planArg() {
+    return planArgOf(displayPlan.value);
   }
 
   /** 保存（不退出，可继续标注/再保存）：PNG + JXR 双输出（色深/JXR 开关/目录

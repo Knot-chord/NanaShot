@@ -766,6 +766,25 @@ Assert-True "空闲不周期 WGC 抓帧 + 自启轻量启动（防鼠标闪烁/�
    $autostartRaw.Contains('<Delay>PT30S</Delay>') -and
    $autostartRaw.Contains('refresh_definition_if_needed'))
 
+# 58) 选择确认后模式（2026-12-29）：默认进入标记界面；直接退出 = 按当前默认保存
+#     设置（默认内容映射 plan）无标注保存后 dismiss；保存失败回退标记界面不丢图。
+$configRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $tauri "core\config.rs")
+$flowRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $src "windows\session\useSessionFlow.ts")
+$settingsVueRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $src "windows\SettingsWindow.vue")
+Assert-True "选择确认后：进入标记界面 / 直接退出（默认保存后退出，失败回退）" `
+  ($configRaw.Contains('pub confirm_direct_exit: bool') -and
+   $configRaw.Contains('confirm_direct_exit: false,') -and
+   $settingsVueRaw.Contains('confirmDirectExit: false') -and
+   $settingsVueRaw.Contains('<h2>选择确认后</h2>') -and
+   $settingsVueRaw.Contains('进入标记界面') -and
+   $settingsVueRaw.Contains('直接退出') -and
+   $flowRaw.Contains('directSaveAndExit') -and
+   $flowRaw.Contains('confirmDirectExit === true') -and
+   $flowRaw.Contains('planArgOf(plan)') -and
+   $flowRaw.Contains('annoEls: [],') -and
+   $flowRaw.Contains('await dismiss();') -and
+   $flowRaw.Contains('showToast("默认保存失败，已进入标记界面"'))
+
 ""
 "结果: $checks 条断言，$fail 条失败"
 if ($fail -gt 0) { exit 1 }
