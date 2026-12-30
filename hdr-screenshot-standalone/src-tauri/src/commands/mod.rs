@@ -3253,18 +3253,14 @@ fn copy_capture_impl(
         x, y, w, h, shape, free_pts, anno_els, &adj, exes, Some(cfg),
         &resolved_plan, mask.as_deref(), mode == "window",
     )?;
-    // CF_PNG **跟随设置位深**（16bit 设置就放 16bit PNG，与保存写出的字节同源）——
-    // Windows 剪贴板只按格式原样存字节，不做压缩/降位；支持 PNG 的消费端拿到
-    // 16bit 原精度，只认 DIB 的老程序走下面的 8bit DIBV5 兜底。
-    let png = crate::core::save::encode_prepared_png(&prep, cfg.png_depth)?;
-    // DIBV5 必须由**8bit 直出**派生：16bit PNG 经 WIC 解成 8bit 会走线性化，暗部
-    // 偏 2~4 级（实测）。8bit PNG 解码无损 → DIB 与 PNG8 同字节。
-    let png8 = if cfg.png_depth == 8 {
-        png.clone()
-    } else {
-        crate::core::save::encode_prepared_png(&prep, 8)?
-    };
-    let (bgra, w2, h2) = crate::core::encode::decode_png_to_bgra8(&png8)?;
+    // 2026-12-30：剪贴板 CF_PNG **恒为 8bit**（不受保存设置 pngDepth=16 影响）。
+    // 实测 16bit RGBA PNG 放进 CF_PNG 时，部分粘贴端（聊天/办公软件）解码失败或
+    // 显示为全黑；剪贴板是 SDR 8bit 互操作域，与 DIBV5 同源最稳。
+    // 保存文件仍按 cfg.png_depth 写 16bit PNG，互不影响。
+    // 注意：DIBV5 也必须由 8bit 直出派生（16bit PNG 经 WIC 转 8bit 会线性化，
+    // 暗部偏 2~4 级）；8bit PNG 解码无损 → DIB 与 PNG8 同字节。
+    let png = crate::core::save::encode_prepared_png(&prep, 8)?;
+    let (bgra, w2, h2) = crate::core::encode::decode_png_to_bgra8(&png)?;
     crate::core::clipboard::copy_bgra8(&bgra, w2, h2, Some(&png))?;
     nlog!(
         "[copy] {mode} ({x},{y}) {w}x{h} {shape} 已复制（与保存同链·DIBV5+PNG，{:?}）",

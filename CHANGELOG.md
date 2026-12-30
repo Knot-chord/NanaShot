@@ -4,6 +4,31 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.10 — 修复复制结果粘贴黑屏（剪贴板 CF_PNG 固定 8bit）（2026-12-30）
+
+> **状态**：已发布 GitHub Release `v0.1.10`（安装包未代码签名）。包含 0.1.9 的全部改动。
+
+### 修复：复制到剪贴板后部分应用粘贴显示黑屏
+
+- **根因**：默认 PNG 色深设置为 16bit；`copy_capture` 写入剪贴板 `CF_PNG` 时沿用了设置位深，直接放入 **16bit RGBA PNG**。Windows 剪贴板 `PNG` 是 SDR 8bit 互操作格式，部分粘贴端（聊天/办公/部分浏览器等）不能正确解码 16bit RGBA PNG，会显示成黑图或透明；同一份复制里的 `CF_DIBV5` 是 8bit，所以只认 DIB 的程序正常，stash 显示问题取决于应用优先取哪个格式。
+- 修复：**剪贴板 `CF_PNG` 恒为 8bit**（`encode_prepared_png(&prep, 8)`），与 `CF_DIBV5` 同源；保存文件仍按 `pngDepth` 设置写 16bit PNG，互不影响。
+- 同步日志/注释说明：剪贴板为 SDR 8bit 交换域，不再随 pngDepth 放 16bit 剪贴板 PNG。
+
+### 验证
+
+- 复现实测（修复前安装版 0.1.9）：复制后直接读取剪贴板 `CF_PNG`，IHDR 为 `bitdepth=16, colortype=6`（16bit RGBA）；`CF_DIBV5` 为 8bit。
+- 修复后开发版真实复制实测：`CF_PNG` IHDR `bitdepth=8, colortype=6`；PNG 与 DIBV5 采样均值一致（均 26.92，alpha 全 255，非黑），与界面结果图逐像素均值一致（1000×700，mean=26.92，min=12，max=204，无全黑透明）。
+- 回归守卫新增第 59 条（共 **69 条**）：剪贴板 CF_PNG 恒 8bit，且 copy 路径不再使用 `pngDepth` 编码剪贴板 PNG。
+- `verify-all.ps1`（应用 0.1.10）：全过——vue-tsc / screen-ui / check-motion / check-known-defects **69** / clippy `-D warnings` / cargo test **296 passed / 25 ignored** / GPU smoke **25 passed** / build。
+- release 构建：`release-build.ps1` 成功（NSIS 安装包 + 便携 zip，`custom-protocol` 指纹校验通过）。
+  - `NanaShot-Setup-0.1.10-x64.exe`（17,509,147 B）SHA256 `f29be1a0d97030d98093d11de4ca64b55dfddacf54f4eb4bc97a9184de69ec6b`
+  - 便携主 exe SHA256 `a7c287da89a380e12e1c214129b7be348605a0e8d1c5141c8db4f8df55e42b5f`
+  - `NanaShot-0.1.10-windows-x64-portable.zip`（SHA256 见 GitHub Release 资产与 `发布产物/编译产物`）
+- release 安装版：silent 安装 0.1.10 成功，`%LOCALAPPDATA%\NanaShot\NanaShot.exe` 版本 0.1.10；启动日志确认 `进程启动 v0.1.10`，当前进程运行正常。剪贴板修复在开发版实机核对（见上：`CF_PNG bitdepth=8`、PNG 与 DIBV5 同均值 26.92、无黑像素、alpha 全 255）；release 与该开发版为同一份修复代码（release-build 校验通过）。release 端复制按钮测试期间因用户正在操作 / 测试脚本误触快捷键而中止，未继续注入输入。
+- 测试后用户设置已恢复原值（默认命名模板、保存目录默认、进入标记界面）。
+
+---
+
 ## 0.1.9 — 选择确认后：进入标记界面 / 直接退出（2026-12-29）
 
 > **状态**：已发布 GitHub Release `v0.1.9`（安装包未代码签名）。包含 0.1.8 的全部改动。

@@ -785,6 +785,14 @@ Assert-True "选择确认后：进入标记界面 / 直接退出（默认保存�
    $flowRaw.Contains('await dismiss();') -and
    $flowRaw.Contains('showToast("默认保存失败，已进入标记界面"'))
 
+# 59) 剪贴板 CF_PNG 固定 8bit（2026-12-30：16bit RGBA PNG 放剪贴板会让部分粘贴端
+#     解码成黑图）；保存文件仍按 pngDepth 写 16bit，互不影响。
+$commandsRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $tauri "commands\mod.rs")
+Assert-True "剪贴板 CF_PNG 恒为 8bit（防粘贴端 16bit PNG 黑图）" `
+  ($commandsRaw.Contains('剪贴板 CF_PNG **恒为 8bit**') -and
+   $commandsRaw.Contains('let png = crate::core::save::encode_prepared_png(&prep, 8)?;') -and
+   -not $commandsRaw.Contains('encode_prepared_png(&prep, cfg.png_depth)'))
+
 ""
 "结果: $checks 条断言，$fail 条失败"
 if ($fail -gt 0) { exit 1 }
