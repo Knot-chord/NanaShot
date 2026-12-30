@@ -793,6 +793,20 @@ Assert-True "剪贴板 CF_PNG 恒为 8bit（防粘贴端 16bit PNG 黑图）" `
    $commandsRaw.Contains('let png = crate::core::save::encode_prepared_png(&prep, 8)?;') -and
    -not $commandsRaw.Contains('encode_prepared_png(&prep, cfg.png_depth)'))
 
+# 60) LocalSend/gdi 粘贴端兼容（2026-12-30）：pasteboard 插件只读 CF_DIB(8)。
+#     不能依赖 Windows 从 DIBV5 自动合成的负高度 BI_BITFIELDS CF_DIB；必须显式放
+#     40 字节 BITMAPINFOHEADER + 24bit BI_RGB + bottom-up 正高度，同时 DIBV5 也改正高度。
+$clipboardRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $tauri "core\clipboard.rs")
+Assert-True "显式标准 CF_DIB（24bit BI_RGB bottom-up）+ DIBV5 正高度（LocalSend 黑图修复）" `
+  ($clipboardRaw.Contains('use windows::Win32::System::Ole::{CF_DIB, CF_DIBV5};') -and
+   $clipboardRaw.Contains('biBitCount: 24,') -and
+   $clipboardRaw.Contains('biCompression: BI_RGB.0,') -and
+   $clipboardRaw.Contains('biHeight: h as i32,') -and
+   $clipboardRaw.Contains('bV5Height: h as i32,') -and
+   $clipboardRaw.Contains('SetClipboardData(CF_DIB.0 as u32') -and
+   $clipboardRaw.Contains('let stride3 = (w as usize * 3 + 3) & !3usize;') -and
+   $clipboardRaw.Contains('CF_DIB 兼容回退'))
+
 ""
 "结果: $checks 条断言，$fail 条失败"
 if ($fail -gt 0) { exit 1 }

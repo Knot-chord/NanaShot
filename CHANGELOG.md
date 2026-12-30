@@ -4,6 +4,40 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.11 — 修复 LocalSend 等 GDI 粘贴端黑图（显式标准 CF_DIB + DIBV5 正高度）（2026-12-30）
+
+> **状态**：已发布 GitHub Release `v0.1.11`（安装包未代码签名）。包含 0.1.10 的全部改动。
+
+### 修复：LocalSend 粘贴/传输仍为黑图（0.1.10 只修了 CF_PNG）
+
+- **补充根因（0.1.11）**：LocalSend 的 Windows `pasteboard_plugin.dll` 不读 CF_PNG，它调用 `IsClipboardFormatAvailable(CF_DIB=8)` → `GetClipboardData(CF_DIB)`；即使用 GDI 位图链（GetDIBits/CreateDIBitmap/GetObjectW）读取 `CF_DIB`。
+  - 0.1.10 只把 `CF_PNG` 改为 8bit，DSH/Chromium 读 CF_PNG 已正常；但 NanaShot 当时只显式提供 CF_DIBV5，CF_DIB 是 Windows 从 CF_DIBV5 自动合成的：结果是 **40 字节 BITMAPINFOHEADER + 负高度（-h）+ 32bpp + BI_BITFIELDS（compression=3）**（带外部红绿蓝掩码），LocalSend 的解析器对这种合成 DIB 处理成黑图。
+- 修复（`core/clipboard.rs::copy_inner`）：
+  - **显式写入标准 CF_DIB**：`BITMAPINFOHEADER` 40 字节、**24-bit BGR、bottom-up 正高度、BI_RGB（compression=0）、无 alpha/无位域、行 4 字节对齐**——覆盖 LocalSend / 老 GDI 位图粘贴端。
+  - **CF_DIBV5 也改为 bottom-up 正高度**（32bpp BGRA、BI_BITFIELDS、LCS_sRGB、alpha 掩码保留）；仍保留 CF_PNG（8-bit RGBA）。
+  - 三个格式同时放送：CF_DIBV5 + CF_DIB + CF_PNG；CF_PNG 仍为 8bit（0.1.10 修复保留）。
+- 说明：CF_DIB 显式提供 24bit BI_RGB 后，Windows 自动合成 CF_DIB 的行为被显式格式覆盖；不会再把 BI_BITFIELDS/负高度交给 LocalSend。
+
+### 验证
+
+- LocalSend 安装目录 `pasteboard_plugin.dll` 的导入/调用扫描确认它检查并读取 `CF_DIB=8`（`IsClipboardFormatAvailable` 前立即数 `b9 08 00 00 00`；随后 `GetClipboardData` 同样 8），不读 CF_PNG。
+- 修复前剪贴板取证：`CF_DIBV5` 124 字节头 `w=981,h=-1040,32bpp,compression=3（BI_BITFIELDS）`；Windows 合成 `CF_DIB` 40 字节头 `w=981,h=-1040,32bpp,compression=3` + 3 个掩码；LocalSend 黑图与 0.1.10 的「DSH 好 / LocalSend 黑」现象一致。
+- 修复后用实际 `core::clipboard::copy_bgra8`（合成 80×40 红→蓝渐变 BGRA）直接探测剪贴板：
+  - `CF_DIB` 长度 9,640 B = 40 字节头 + 80×40×3 B（行距 240，无额外掩码）；头 `biSize=40, biWidth=80, biHeight=40（正/底向上）, biBitCount=24, biCompression=0（BI_RGB）`；
+  - bottom-left 像素 BGR `[220,30,0]` = 顶部红行、top-left `[20,30,220]` = 底部蓝行（bottom-up 行序正确）；
+  - 通过 GDI `GetClipboardData(CF_BITMAP) → GetObjectW → GetDIBits` 读回：`mean=115.35, min=80, max=149, blackPx=0`（非黑）；
+  - CF_DIBV5 同步改为 bottom-up 正高度（代码级/BGRA 保留 alpha 掩码；未单独对其再跑粘贴端对照）。
+- 新增回归守卫第 60 条（共 **70 条**）：显式 CF_DIB、24bit、BI_RGB、正高度、`SetClipboardData(CF_DIB)`、DIBV5 正高度；第 59 条保留 CF_PNG 8bit。
+- `verify-all.ps1`（应用 0.1.11）：全过——vue-tsc / screen-ui / check-motion / check-known-defects **70** / clippy `-D warnings` / cargo test **296 passed / 25 ignored** / GPU smoke **25 passed** / build。
+- release 构建：`release-build.ps1` 成功（NSIS 安装包 + 便携 zip，`custom-protocol` 指纹校验通过）。
+  - `NanaShot-Setup-0.1.11-x64.exe`（17,511,479 B）SHA256 `0fc669950620bde9cc6d087e3a348da36148cee26762ddcaeb9f8f4116de0d64`
+  - 便携主 exe SHA256 `44e39315256bd09be7a734bd1c5a500f7eb3bce60d4132166cbd354046f6c409`
+  - `NanaShot-0.1.11-windows-x64-portable.zip`（SHA256 见 GitHub Release 资产与 `发布产物/编译产物`）
+- release 安装版：silent 安装 0.1.11 成功，`%LOCALAPPDATA%\NanaShot\NanaShot.exe` 版本 0.1.11；启动日志确认 `进程启动 v0.1.11`，当前进程运行正常。剪贴板探测使用同一源码的 `core::clipboard::copy_bgra8` 直接调用验证（未注入热键/未打断用户操作）；release-build 校验通过。
+- 用户设置保持原值（默认命名模板、保存目录默认、进入标记界面）。
+
+---
+
 ## 0.1.10 — 修复复制结果粘贴黑屏（剪贴板 CF_PNG 固定 8bit）（2026-12-30）
 
 > **状态**：已发布 GitHub Release `v0.1.10`（安装包未代码签名）。包含 0.1.9 的全部改动。

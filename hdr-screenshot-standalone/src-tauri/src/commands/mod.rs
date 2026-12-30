@@ -3263,7 +3263,7 @@ fn copy_capture_impl(
     let (bgra, w2, h2) = crate::core::encode::decode_png_to_bgra8(&png)?;
     crate::core::clipboard::copy_bgra8(&bgra, w2, h2, Some(&png))?;
     nlog!(
-        "[copy] {mode} ({x},{y}) {w}x{h} {shape} 已复制（与保存同链·DIBV5+PNG，{:?}）",
+        "[copy] {mode} ({x},{y}) {w}x{h} {shape} 已复制（与保存同链·DIBV5+CF_DIB+PNG，{:?}）",
         t0.elapsed()
     );
     Ok(())
