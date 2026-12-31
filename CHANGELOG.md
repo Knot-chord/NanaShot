@@ -4,6 +4,38 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.12 — 混合 GPU / 外接显卡多屏：HDR 原生层跟随落点屏适配器（2026-12-31）
+
+> **状态**：已发布 GitHub Release `v0.1.12`（安装包未代码签名）。包含 0.1.11 的全部改动。
+
+### 修复：外接 A 卡占用高、混合 GPU 多屏下操作巨卡
+
+- **日志与现场**（2026-12-31 19:02–19:03）：
+  - 当时有两块 HDR 屏：屏0 `(0,0) 3840×2160`（DISPLAY25 → **AMD Radeon RX 7800M** 外接 4K 主屏，SDR 白 80nits）+ 屏1 `(-2880,136) 2880×1800`（DISPLAY1 → **Intel Arc 140T** 内屏，白点 240nits）；overlay/HDR 原生层并集 **6720×2160**。
+  - 用户在 Intel 内屏（Edge 全屏）按热键框选 12 秒；WGC 捕获设备选择正确（DISPLAY25→AMD、DISPLAY1→Intel），捕获 178ms、FP16 裁剪 PNG 40.6ms、保存 102.6ms、后端合成器过渡 380ms 均正常，无 WGC 错误、无系统 GPU TDR/崩溃事件。
+  - **但原生 HDR 层 `build_context` 使用 `D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE)` → 系统默认适配器**。本机默认 D3D11 适配器探测为 **AMD Radeon RX 7800M**（LUID `0x066ab454`；外接 4K 屏为主屏）；因此即使截图发生在 Intel 内屏，整个 6720×2160 原生 HDR 层仍建在 A 卡上，拖拽时每次选区变化都在 A 卡上重绘全屏背景 + 跨适配器呈现 → 外接 A 卡占用高、操作巨卡。不是 AMD 驱动不兼容、也不是 WGC/DXGI 捕获失败。
+- 修复（`hdr_layer.rs`）：
+  - 新增 `find_output_adapter_for_rect`：标准 DXGI 枚举适配器/输出，按落点屏矩形解析所属适配器（跳过软件渲染适配器），不写死厂商。
+  - `build_context` 优先在**落点屏所属适配器**上创建 D3D11 设备（`D3D_DRIVER_TYPE_UNKNOWN` + 指定 adapter）；创建失败才回退默认硬件适配器。
+  - `present()/layer_thread()/run_layer()` 透传 `preferred_monitor: Option<Rect>`；`lib.rs` 把热键定格时的 `landing_mon`（光标/落点屏）传入 HDR 层。
+  - 新增日志 `[hdr-layer] D3D11 设备就绪（落点屏所属适配器）：适配器「…」Vendor=… Device=… LUID=…`（回退时标记「默认硬件适配器（回退）」），便于确认 HDR 层实际落在哪张卡。
+- 新增回归守卫第 61 条（共 **71 条**）及真实 DXGI 输出反查测试 `hdr_layer::adapter_affinity_tests::find_output_adapter_for_rect_matches_output_owner`（需真实显示器，默认 ignored；本机运行通过）。
+
+### 验证
+
+- 本机 `device_probe` 实测：默认 D3D11 适配器 = AMD Radeon RX 7800M；DXGI 适配器0 AMD（外接屏）/适配器1 Intel（内屏）；与日志中 WGC 分别选中 AMD/Intel 一致。
+- `cargo test --lib adapter_affinity_tests::find_output_adapter_for_rect_matches_output_owner -- --ignored`：1 passed（每个 DXGI 输出反查其拥有适配器 LUID 一致）。
+- 未再注入热键/鼠标输入（避免打断用户）；适配器选择在代码与 DXGI 测试层验证，实际占用变化需用户下一次框选后查看日志/任务管理器确认（日志将显示 HDR 层选中的适配器）。
+- `verify-all.ps1`（应用 0.1.12）：全过——vue-tsc / screen-ui / check-motion / check-known-defects **71** / clippy `-D warnings` / cargo test **296 passed / 25 ignored** / GPU smoke **26 passed**（含真实 DXGI 输出反查适配器测试）/ build。
+- release 构建：`release-build.ps1` 成功（NSIS 安装包 + 便携 zip，`custom-protocol` 指纹校验通过）。
+  - `NanaShot-Setup-0.1.12-x64.exe`（17,509,957 B）SHA256 `6f84eaeb0ee8932bdc08c931df0598d25f3bc90f3d4c8048eb703e1372029449`
+  - 便携主 exe SHA256 `dc82857574ad04b9b75c79171c01ede04ca29523e2ecb3d19dc6376234bb93b3`
+  - `NanaShot-0.1.12-windows-x64-portable.zip`（SHA256 见 GitHub Release 资产与 `发布产物/编译产物`）
+- release 安装版：silent 安装 0.1.12 成功，`%LOCALAPPDATA%\NanaShot\NanaShot.exe` 版本 0.1.12；启动日志确认 `进程启动 v0.1.12`，当前进程运行正常。
+- 说明：为避免再次打断用户，本版未注入热键/鼠标输入；HDR 层实际适配器选择将在用户下一次框选时由日志 `[hdr-layer] D3D11 设备就绪（落点屏所属适配器）` 留痕，GPU 占用变化待实机确认。测试期间顺带清理了 5.8GB Cargo debug 增量缓存（D 盘当时仅剩 0.49GB，导致一次示例构建报磁盘空间不足）。
+
+---
+
 ## 0.1.11 — 修复 LocalSend 等 GDI 粘贴端黑图（显式标准 CF_DIB + DIBV5 正高度）（2026-12-30）
 
 > **状态**：已发布 GitHub Release `v0.1.11`（安装包未代码签名）。包含 0.1.10 的全部改动。

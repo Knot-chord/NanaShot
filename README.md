@@ -5,10 +5,10 @@
 ![Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078D6?style=flat-square)
 ![HDR](https://img.shields.io/badge/HDR-scRGB%20FP16-0f9d58?style=flat-square)
 ![Tauri 2 + Vue 3](https://img.shields.io/badge/Tauri%202%20%2B%20Vue%203-2f7d74?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.1.11-blue?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.1.12-blue?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)
 
-> **0.1.11** · 修复复制到剪贴板后 LocalSend 等 GDI 粘贴端显示黑图（显式提供标准 24-bit BI_RGB CF_DIB，DIBV5 改 bottom-up 正高度；CF_PNG 固定 8-bit）；包含 0.1.9 的选择确认后两档模式及此前全部修复 · GitHub Release `v0.1.11`（2026-12-30） · 安装包**未代码签名** · 完整边界见 [`limitations.md`](limitations.md)
+> **0.1.12** · 修复混合 GPU / 外接显卡多屏时 HDR 原生层默认落在 AMD 主屏适配器上导致的卡顿与外接卡占用高（原生层改为跟随落点屏所属适配器，并记录实际适配器）；包含 0.1.11 的剪贴板/LocalSend 全部修复 · GitHub Release `v0.1.12`（2026-12-31） · 安装包**未代码签名** · 完整边界见 [`limitations.md`](limitations.md)
 
 ## 为什么做它
 
@@ -49,10 +49,10 @@
 
 ### 1. 安装 / 解压
 
-- **安装版**：`NanaShot-Setup-0.1.11-x64.exe`（推荐）——单 exe NSIS，装到 `%LOCALAPPDATA%\NanaShot`，含 `NanaShot.exe` + `hkswallow.exe` + `uninstall.exe`，无需管理员。
-- **便携版**：`NanaShot-0.1.11-windows-x64-portable.zip`——解压后运行 `NanaShot.exe`；**两个 exe 必须同目录**。
+- **安装版**：`NanaShot-Setup-0.1.12-x64.exe`（推荐）——单 exe NSIS，装到 `%LOCALAPPDATA%\NanaShot`，含 `NanaShot.exe` + `hkswallow.exe` + `uninstall.exe`，无需管理员。
+- **便携版**：`NanaShot-0.1.12-windows-x64-portable.zip`——解压后运行 `NanaShot.exe`；**两个 exe 必须同目录**。
 - **要求**：Windows 11；HDR 截图需系统「使用 HDR」开启；WebView2 Runtime（Windows 11 自带，缺失时安装器会联网安装）。
-- **未签名**：首次运行可能弹 SmartScreen「未知发布者」→「更多信息」→「仍要运行」；可用 Release 的 `SHA256SUMS.txt` 校验；被标记拦住时先 `Unblock-File .\NanaShot-Setup-0.1.11-x64.exe`。
+- **未签名**：首次运行可能弹 SmartScreen「未知发布者」→「更多信息」→「仍要运行」；可用 Release 的 `SHA256SUMS.txt` 校验；被标记拦住时先 `Unblock-File .\NanaShot-Setup-0.1.12-x64.exe`。
 
 ### 2. 装完先验两件事
 

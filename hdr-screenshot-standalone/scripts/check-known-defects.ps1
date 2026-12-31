@@ -807,6 +807,19 @@ Assert-True "显式标准 CF_DIB（24bit BI_RGB bottom-up）+ DIBV5 正高度（
    $clipboardRaw.Contains('let stride3 = (w as usize * 3 + 3) & !3usize;') -and
    $clipboardRaw.Contains('CF_DIB 兼容回退'))
 
+# 61) 原生 HDR 层跟随落点屏所属适配器（2026-12-31）：混合 GPU / eGPU 多屏时
+#     不再一律用系统默认硬件设备（AMD 4K 主屏会把 6720×2160 原生层整块建在 A 卡上）；
+#     优先落点屏输出适配器、失败回退默认硬件，并记录实际适配器。
+$hdrRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $tauri "hdr_layer.rs")
+Assert-True "HDR 原生层绑定落点屏所属适配器（修混合 GPU/eGPU 高占用）" `
+  ($hdrRaw.Contains('find_output_adapter_for_rect(rect: Rect)') -and
+   $hdrRaw.Contains('preferred_monitor: Option<Rect>') -and
+   $hdrRaw.Contains('preferred_monitor.and_then(|r| find_output_adapter_for_rect(r))') -and
+   $hdrRaw.Contains('落点屏所属适配器') -and
+   $hdrRaw.Contains('落点屏适配器创建设备失败，回退默认硬件适配器') -and
+   $hdrRaw.Contains('log_hdr_adapter(&v.0') -and
+   $libRaw.Contains('Some(landing_mon)'))
+
 ""
 "结果: $checks 条断言，$fail 条失败"
 if ($fail -gt 0) { exit 1 }

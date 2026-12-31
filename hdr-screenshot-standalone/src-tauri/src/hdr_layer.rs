@@ -162,6 +162,49 @@ pub fn hwnd() -> isize {
     HWND_CACHE.load(Ordering::SeqCst)
 }
 
+#[cfg(test)]
+mod adapter_affinity_tests {
+    use super::*;
+
+    /// 真实显示器上验证：用任一 DXGI 输出的桌面矩形反查，应得到拥有该输出的同一适配器。
+    /// 需真实显示器，默认忽略；用于实机验证 HDR 层落点屏适配器解析逻辑。
+    #[test]
+    #[ignore = "需要真实显示器（DXGI 输出枚举）"]
+    fn find_output_adapter_for_rect_matches_output_owner() {
+        unsafe {
+            let factory = CreateDXGIFactory1::<IDXGIFactory1>().expect("DXGI factory");
+            let mut ai = 0u32;
+            let mut checked = 0u32;
+            while let Ok(adapter) = factory.EnumAdapters1(ai) {
+                ai += 1;
+                let Ok(ad) = adapter.GetDesc1() else { continue };
+                if (ad.Flags & 2) != 0 {
+                    continue;
+                }
+                let mut oi = 0u32;
+                while let Ok(output) = adapter.EnumOutputs(oi) {
+                    oi += 1;
+                    let Ok(od) = output.GetDesc() else { continue };
+                    let r = od.DesktopCoordinates;
+                    let rect = Rect {
+                        x: r.left,
+                        y: r.top,
+                        width: r.right - r.left,
+                        height: r.bottom - r.top,
+                    };
+                    let found = find_output_adapter_for_rect(rect)
+                        .expect("输出所属适配器应能反查");
+                    let fd = found.GetDesc1().expect("found desc");
+                    assert_eq!(fd.AdapterLuid.LowPart, ad.AdapterLuid.LowPart);
+                    assert_eq!(fd.AdapterLuid.HighPart, ad.AdapterLuid.HighPart);
+                    checked += 1;
+                }
+            }
+            assert!(checked > 0, "至少应检查到一个 DXGI 输出");
+        }
+    }
+}
+
 /// scRGB 源缓冲区：并集坐标系全分辨率 f16 scRGB RGBA 字节流
 /// （8 字节/像素）+ 尺寸（跨线程传递，数据自持）。
 pub struct ScRgbBuf {
@@ -1968,6 +2011,7 @@ pub fn present(
     app: AppHandle,
     on_shown: Option<Box<dyn FnOnce() + Send + 'static>>,
     overlay_hwnd: Option<isize>,
+    preferred_monitor: Option<Rect>,
 ) {
     // 探针自证：环境变量到底有没有传进来（仅诊断用，一行 INFO）
     crate::nlog!(
@@ -2000,7 +2044,9 @@ pub fn present(
     }
     let (tx, rx) = mpsc::channel();
     *CMD_TX.lock().unwrap() = Some(tx);
-    let handle = std::thread::spawn(move || layer_thread(buf, union, rx, app, on_shown, overlay_hwnd));
+    let handle = std::thread::spawn(move || {
+        layer_thread(buf, union, rx, app, on_shown, overlay_hwnd, preferred_monitor)
+    });
     *LAYER_THREAD.lock().unwrap() = Some(handle);
 }
 
@@ -2258,8 +2304,11 @@ fn layer_thread(
     app: AppHandle,
     on_shown: Option<Box<dyn FnOnce() + Send + 'static>>,
     overlay_hwnd: Option<isize>,
+    preferred_monitor: Option<Rect>,
 ) {
-    if let Err(e) = unsafe { run_layer(buf, union, rx, &app, on_shown, overlay_hwnd) } {
+    if let Err(e) = unsafe {
+        run_layer(buf, union, rx, &app, on_shown, overlay_hwnd, preferred_monitor)
+    } {
         // 初始化失败（建窗/swapchain/上传/首帧渲染）：RAII guard 已彻底清理
         // 窗口与缓存，此处如实上报 unavailable——前端不降级 SDR（HDR 环境绝不
         // 妥协），据 reason 归因并提示重试（再按热键 = 新会话重新 present 重建）。
@@ -2533,6 +2582,7 @@ unsafe fn run_layer(
     app: &AppHandle,
     on_shown: Option<Box<dyn FnOnce() + Send + 'static>>,
     overlay_hwnd: Option<isize>,
+    preferred_monitor: Option<Rect>,
 ) -> Result<()> {
     let d48_t0 = std::time::Instant::now();
     let (w, h) = (union.width.max(1) as u32, union.height.max(1) as u32);
@@ -2652,7 +2702,7 @@ unsafe fn run_layer(
     }
     let cleanup = Cleanup(hwnd, true);
 
-    let mut g = build_context(hwnd, w, h, winrt_compositor)?;
+    let mut g = build_context(hwnd, w, h, winrt_compositor, preferred_monitor)?;
     let d48_t_ctx = std::time::Instant::now();
     // 并集原点（物理坐标）：本层一切「并集本地坐标」的零点（窗口/纹理/放置 rect
     // 全按它）。显示链路把并集本地放置 rect 还原为物理坐标后判 HDR 屏交集取
@@ -6573,6 +6623,87 @@ unsafe fn attach_split_layers(
     res
 }
 
+unsafe fn find_output_adapter_for_rect(rect: Rect) -> Option<IDXGIAdapter1> {
+    let factory = CreateDXGIFactory1::<IDXGIFactory1>().ok()?;
+    let mut ai = 0u32;
+    while let Ok(adapter) = factory.EnumAdapters1(ai) {
+        ai += 1;
+        let Ok(ad) = adapter.GetDesc1() else { continue };
+        if (ad.Flags & 2) != 0 {
+            continue; // 软件渲染适配器
+        }
+        let mut oi = 0u32;
+        while let Ok(output) = adapter.EnumOutputs(oi) {
+            oi += 1;
+            let Ok(od) = output.GetDesc() else { continue };
+            let r = od.DesktopCoordinates;
+            if r.left == rect.x
+                && r.top == rect.y
+                && (r.right - r.left) == rect.width
+                && (r.bottom - r.top) == rect.height
+            {
+                return Some(adapter);
+            }
+        }
+    }
+    None
+}
+
+unsafe fn create_hdr_d3d_device(
+    adapter: Option<&IDXGIAdapter1>,
+) -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext)> {
+    let mut device: Option<ID3D11Device> = None;
+    let mut ctx: Option<ID3D11DeviceContext> = None;
+    match adapter {
+        Some(a) => D3D11CreateDevice(
+            a,
+            D3D_DRIVER_TYPE_UNKNOWN,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut ctx),
+        )?,
+        None => D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut ctx),
+        )?,
+    }
+    Ok((device.unwrap(), ctx.unwrap()))
+}
+
+/// 记录 HDR 层实际 D3D11 适配器（排查多 GPU / eGPU 负载归属）。
+unsafe fn log_hdr_adapter(device: &ID3D11Device, tag: &str) {
+    if let Ok(dxgi) = device.cast::<IDXGIDevice>() {
+        if let Ok(adapter) = dxgi.GetAdapter() {
+            if let Ok(desc) = adapter.GetDesc() {
+                let nul = desc
+                    .Description
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(desc.Description.len());
+                let name = String::from_utf16_lossy(&desc.Description[..nul]);
+                crate::nlog!(
+                    "[hdr-layer] D3D11 设备就绪（{tag}）：适配器「{name}」Vendor=0x{:04X} Device=0x{:04X} LUID={:08X}:{:08X}",
+                    desc.VendorId,
+                    desc.DeviceId,
+                    desc.AdapterLuid.HighPart as u32,
+                    desc.AdapterLuid.LowPart
+                );
+            }
+        }
+    }
+}
+
 /// D3D11 设备 + scRGB(FP16) swapchain（WinRT Composition PREMULTIPLIED 首选，
 /// 失败回退 ForHwnd IGNORE）+ 纹理/着色器管线。
 unsafe fn build_context(
@@ -6580,23 +6711,32 @@ unsafe fn build_context(
     width: u32,
     height: u32,
     winrt_compositor: Option<Compositor>,
+    preferred_monitor: Option<Rect>,
 ) -> Result<HdrCtx> {
     let d48_t0 = std::time::Instant::now();
-    let mut device: Option<ID3D11Device> = None;
-    let mut ctx: Option<ID3D11DeviceContext> = None;
-    D3D11CreateDevice(
-        None,
-        D3D_DRIVER_TYPE_HARDWARE,
-        HMODULE::default(),
-        D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-        None,
-        D3D11_SDK_VERSION,
-        Some(&mut device),
-        None,
-        Some(&mut ctx),
-    )?;
-    let device = device.unwrap();
-    let ctx = ctx.unwrap();
+    // 2026-12-31：HDR 原生层跟随**落点屏所属适配器**（混合 GPU / eGPU 多屏）。
+    // 之前用系统默认硬件设备：当外接 AMD 4K 屏是主屏时，即使热键发生在 Intel 内屏，
+    // 整个 6720×2160 原生层也建在 AMD 上（外接卡占用高/拖拽卡顿）；现在优先在
+    // 落点屏输出适配器上建，失败回退默认硬件适配器。
+    let preferred = preferred_monitor.and_then(|r| find_output_adapter_for_rect(r));
+    let (device, ctx) = if let Some(adapter) = preferred.as_ref() {
+        match create_hdr_d3d_device(Some(adapter)) {
+            Ok(v) => {
+                log_hdr_adapter(&v.0, "落点屏所属适配器");
+                v
+            }
+            Err(e) => {
+                nlog!("[hdr-layer] 落点屏适配器创建设备失败，回退默认硬件适配器: {e:?}");
+                let v = create_hdr_d3d_device(None)?;
+                log_hdr_adapter(&v.0, "默认硬件适配器（回退）");
+                v
+            }
+        }
+    } else {
+        let v = create_hdr_d3d_device(None)?;
+        log_hdr_adapter(&v.0, "默认硬件适配器");
+        v
+    };
     let d48_t_dev = std::time::Instant::now();
     let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
     let desc = DXGI_SWAP_CHAIN_DESC1 {

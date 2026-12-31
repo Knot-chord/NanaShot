@@ -1213,6 +1213,11 @@ fn present_authoritative_first(
             app.clone(),
             cb,
             w.hwnd().ok().map(|h| h.0 as isize),
+            if landing_mon.width > 0 && landing_mon.height > 0 {
+                Some(landing_mon)
+            } else {
+                None
+            },
         );
         nlog_key!("[hdr-layer] present 已发起（全屏并集全尺寸 scrgb={}x{}）", pw, ph);
     } else {
