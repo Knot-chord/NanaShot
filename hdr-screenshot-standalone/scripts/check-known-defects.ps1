@@ -820,6 +820,29 @@ Assert-True "HDR 原生层绑定落点屏所属适配器（修混合 GPU/eGPU �
    $hdrRaw.Contains('log_hdr_adapter(&v.0') -and
    $libRaw.Contains('Some(landing_mon)'))
 
+# 62) 矩形选区 Awake 走合成器 Clip（2026-12-31 根治拖拽整屏重绘卡顿）：
+#     内容静态 Present 一次，选区变化只改 WinRT InsetClip / 四条虚线 SpriteVisual 边
+#     （零 D3D 重绘、零 Present）；不再要求后端手势（新建/移动/缩放都走此路径）。
+#     仅 Awake + 矩形 + 无窗口 hover + WinRT 分层可用；非矩形/其余阶段仍走 CSDim+PSMain。
+Assert-True "Awake 矩形选区走合成器 Clip（零逐帧重绘/Present，覆盖移动缩放）" `
+  ($hdrRaw.Contains('InsetClip') -and
+   $hdrRaw.Contains('struct RevealBorder') -and
+   $hdrRaw.Contains('CreateInsetClipWithInsets') -and
+   $hdrRaw.Contains('CompositionLinearGradientBrush') -and
+   $hdrRaw.Contains('CompositionGradientExtendMode::Wrap') -and
+   $hdrRaw.Contains('fn selection_clip_eligible(s: &LayerState) -> bool') -and
+   $hdrRaw.Contains('&& s.sel_hole.is_some()') -and
+   $hdrRaw.Contains('&& s.hole_mode == 0') -and
+   -not $hdrRaw.Contains('&& s.gesture.is_some()') -and
+   $hdrRaw.Contains('unsafe fn apply_reveal_visuals(s: &mut LayerState) -> Result<()>') -and
+   $hdrRaw.Contains('unsafe fn enter_reveal_selection(s: &mut LayerState) -> Result<()>') -and
+   $hdrRaw.Contains('unsafe fn exit_reveal_selection(s: &mut LayerState) -> Result<()>') -and
+   $hdrRaw.Contains('b.sprite.SetClip(&b.clip)') -and
+   $hdrRaw.Contains('b.sprite.SetClip(None::<&CompositionClip>)') -and
+   $hdrRaw.Contains('draw_bg_layer(s, &blur_sc, false, true, true)') -and
+   $hdrRaw.Contains('矩形选区走合成器 Clip 路径') -and
+   $hdrRaw.Contains('退出 Clip 模式后必须立刻重绘一次精确的 CSDim+PSMain 路径'))
+
 ""
 "结果: $checks 条断言，$fail 条失败"
 if ($fail -gt 0) { exit 1 }

@@ -94,11 +94,12 @@ use windows::System::DispatcherQueueController;
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
-    Compositor, CompositionBrush, CompositionColorBrush, CompositionEasingFunction,
+    Compositor, CompositionBrush, CompositionClip, CompositionColorBrush, CompositionEasingFunction,
+    CompositionGradientExtendMode, CompositionLinearGradientBrush, CompositionMappingMode,
     CompositionEllipseGeometry, CompositionPath, CompositionPathGeometry,
     CompositionRoundedRectangleGeometry, CompositionSpriteShape, CompositionStrokeCap,
     CompositionStrokeLineJoin, CompositionSurfaceBrush, ContainerVisual, ICompositionSurface,
-    ShapeVisual, SpriteVisual,
+    InsetClip, ShapeVisual, SpriteVisual,
 };
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -488,6 +489,8 @@ struct WinComp {
     blur: Option<BlurLayer>,
     /// D34 P-3：结果层视图（sprite 常驻以固定 z 序；surface 随结果尺寸重建）。
     result: Option<ResultView>,
+    /// 矩形选区 Clip 呈现的边框层（四条虚线 SpriteVisual 边；悬停只改粗/亮）。
+    reveal_border: Option<RevealBorder>,
     /// D34 P-3：成品图边框 ShapeVisual（同上，常驻固定 z 序）。
     border: Option<BorderView>,
     /// D51：矩形缩放过渡的廉价边框层（同上，z 序在 border 之上、取色胶囊之下）。
@@ -510,6 +513,19 @@ struct BlurLayer {
     brush: CompositionSurfaceBrush,
     sprite: SpriteVisual,
     opacity: f32,
+    /// 矩形选区 reveal：blur sprite 兼作露出层，InsetClip 裁剪到当前选区。
+    clip: InsetClip,
+}
+
+/// 矩形选区 Clip 呈现的选区边框（四条原生虚线边；仅在 Clip 模式替代 PSMain
+/// 边框，退出 Clip 模式后由原路径重绘精确边框。虚线由渐变刷重复实现，
+/// 避开了 CompositionShape 每拍重建几何带来的 D2D/DWM 停顿）。
+struct RevealBorder {
+    edges: [SpriteVisual; 4],
+    /// 每条边一支的虚线渐变刷（W 方向重复）；悬停时只改刷的实段颜色。
+    brushes: [CompositionLinearGradientBrush; 4],
+    /// 当前每条边是否处于悬停高亮（避免重复提交颜色属性）。
+    hover: [bool; 4],
 }
 
 /// D34 P-3：结果层当前 surface（尺寸 = 成品图纹理尺寸；换尺寸/换结果时重建）。
@@ -1090,6 +1106,9 @@ struct LayerState {
     /// 注意"采样"≠"渲染"：光标没动时只采样、不渲染（见驱动段的 1ms 退避）。
     gesture_samples: u32,
     gesture_changes: u32,
+    /// 矩形选区 Clip 模式是否已激活（内容静态：bg 全压暗 + reveal 全亮裁洞；
+    /// 洞变化只改 WinRT Clip / 边框 SpriteVisual，零 D3D 重绘、零 Present）。
+    reveal_clip_on: bool,
     dim_dirty: bool,
     /// D16：压暗渐入进度（0=未压暗 → 1=终值）。旧实现是 DComp 1×1 黑 visual 的
     /// EffectGroup opacity 渐变；压暗载体统一到 CSDim 后，同一段 100ms 渐入改由
@@ -2776,6 +2795,7 @@ unsafe fn run_layer(
         gesture_rect: None,
         gesture_samples: 0,
         gesture_changes: 0,
+        reveal_clip_on: false,
         result: None,
         result_sdr: None,
         pending_sdr: None,
@@ -2923,7 +2943,7 @@ unsafe fn run_layer(
     // 全部成功，HDR 层真正建成并显示——此刻才通知前端可信任。前端 hdrLayerReady
     // 由本事件驱动（不再盲目信任快照期望标志），杜绝“后端未验证就报 active、
     // 线程随即崩溃、前端隐藏 SDR 垫底走 HDR 路径 → 黑屏/透明”的沟通缺陷。
-    // clip 模式随 ready 一起告知前端（前端据此隐藏 DOM 虚线框，避免与原生实线框重影）
+    // `clip` 字段 = WinRT 分层是否可用（保留给前端日志/兼容；选区边框始终由原生层绘制）
   let clip_on = STATE.with(|c| {
       c.borrow()
           .as_ref()
@@ -5150,6 +5170,8 @@ fn handle_cmd(cmd: Cmd, union: Rect) -> bool {
                             }
                             s.gesture = None;
                             s.gesture_rect = None;
+                            // 退出 Clip 模式后必须立刻重绘一次精确的 CSDim+PSMain 路径
+                            s.mark_dirty();
                         }
                     }
                 }
@@ -6012,6 +6034,7 @@ unsafe fn create_winrt_presentation(
         content: sprite,
         blur: None,
         result: None,
+        reveal_border: None,
         border: None,
         cheap: None,
         split: false,
@@ -6158,7 +6181,7 @@ unsafe fn create_split_layers(
     device: &ID3D11Device,
     width: u32,
     height: u32,
-) -> Result<(BlurLayer, ResultView, BorderView, CheapBorder)> {
+) -> Result<(BlurLayer, ResultView, BorderView, CheapBorder, RevealBorder)> {
     // 1) bg blur：全窗独立 FP16 surface + SpriteVisual（opacity 初始 0）
     let blur_sc = create_comp_swapchain(device, width, height)?;
     let blur_sc1: IDXGISwapChain1 = blur_sc.cast()?;
@@ -6170,12 +6193,15 @@ unsafe fn create_split_layers(
     blur_sprite.SetOffset(Vector3::new(0.0, 0.0, 0.0))?;
     blur_sprite.SetBrush(&blur_brush)?;
     blur_sprite.SetOpacity(0.0)?;
+    let reveal_clip =
+        compositor.CreateInsetClipWithInsets(0.0, 0.0, width as f32, height as f32)?;
     let blur = BlurLayer {
         swapchain: blur_sc,
         surface: blur_surface,
         brush: blur_brush,
         sprite: blur_sprite,
         opacity: 0.0,
+        clip: reveal_clip,
     };
 
     // 2) 结果层：sprite 常驻（固定 z 序），隐藏无 brush，等 Cmd::Result 建 surface
@@ -6238,7 +6264,67 @@ unsafe fn create_split_layers(
 
     // 4) D51：矩形缩放过渡的廉价边框层（初始隐藏；半径/位姿在过渡起步时设置）。
     let cheap = create_cheap_border(compositor, factory.clone(), border_srgb)?;
-    Ok((blur, result, border, cheap))
+    let reveal_border = create_reveal_border(compositor, border_srgb)?;
+    Ok((blur, result, border, cheap, reveal_border))
+}
+
+/// 矩形选区 Clip 模式的四条虚线边（初始隐藏；只在 Clip 模式显示）。
+unsafe fn create_reveal_border(compositor: &Compositor, color: Color) -> Result<RevealBorder> {
+    // 四边的可视化尺寸比选区向外多扩 HOVER_WIDTH_PX（几何常量，不随悬停变）：
+    // 虚线相位起点仍是选区左上角（渐变起点偏移同样的量），粗细变化不移动虚线相位。
+    let margin = edge_hint::HOVER_WIDTH_PX;
+    let mk_brush = |vertical: bool| -> Result<CompositionLinearGradientBrush> {
+        let b = compositor.CreateLinearGradientBrush()?;
+        b.SetMappingMode(CompositionMappingMode::Absolute)?;
+        b.SetExtendMode(CompositionGradientExtendMode::Wrap)?;
+        if vertical {
+            b.SetStartPoint(Vector2::new(0.0, margin))?;
+            b.SetEndPoint(Vector2::new(0.0, margin + edge_hint::DASH_PERIOD_PX))?;
+        } else {
+            b.SetStartPoint(Vector2::new(margin, 0.0))?;
+            b.SetEndPoint(Vector2::new(margin + edge_hint::DASH_PERIOD_PX, 0.0))?;
+        }
+        let stops = b.ColorStops()?;
+        let on = color;
+        let off = Color {
+            A: 0,
+            R: color.R,
+            G: color.G,
+            B: color.B,
+        };
+        let d = edge_hint::DASH_ON_PX / edge_hint::DASH_PERIOD_PX;
+        for (pos, c) in [(0.0f32, on), (d, on), (d + 0.0001, off), (1.0, off)] {
+            let st = compositor.CreateColorGradientStopWithOffsetAndColor(pos, c)?;
+            stops.Append(&st)?;
+        }
+        Ok(b)
+    };
+    let brushes = [
+        mk_brush(false)?,
+        mk_brush(false)?,
+        mk_brush(true)?,
+        mk_brush(true)?,
+    ];
+    let mut edges = Vec::with_capacity(4);
+    for (i, b) in brushes.iter().enumerate() {
+        let sp = compositor.CreateSpriteVisual()?;
+        let (w, h) = if i < 2 {
+            (1.0, edge_hint::BORDER_WIDTH_PX)
+        } else {
+            (edge_hint::BORDER_WIDTH_PX, 1.0)
+        };
+        sp.SetSize(Vector2::new(w, h))?;
+        sp.SetOffset(Vector3::new(0.0, 0.0, 0.0))?;
+        sp.SetBrush(b)?;
+        sp.SetOpacity(edge_hint::BORDER_ALPHA)?;
+        sp.SetIsVisible(false)?;
+        edges.push(sp);
+    }
+    Ok(RevealBorder {
+        edges: [edges.remove(0), edges.remove(0), edges.remove(0), edges.remove(0)],
+        brushes,
+        hover: [false; 4],
+    })
 }
 
 /// D51：创建廉价边框层（4 边 sprite + 4 角实心弧角 ShapeVisual，全部初始隐藏）。
@@ -6564,6 +6650,7 @@ unsafe fn attach_split_layers(
     result: &ResultView,
     border: &BorderView,
     cheap: &CheapBorder,
+    reveal_border: &RevealBorder,
 ) -> Result<()> {
     let children = wc.root.Children()?;
     let mut inserted = 0u32;
@@ -6575,6 +6662,10 @@ unsafe fn attach_split_layers(
     };
     let res = (|| -> Result<()> {
         step(children.InsertAtTop(&blur.sprite), &mut inserted)?;
+        // 选区 reveal 的四条虚线边（z 在 reveal 上、result 下；仅 Clip 模式显示）
+        for sp in reveal_border.edges.iter() {
+            step(children.InsertAtTop(sp), &mut inserted)?;
+        }
         step(children.InsertAtTop(&result.sprite), &mut inserted)?;
         step(children.InsertAtTop(&border.visual), &mut inserted)?;
         // D51：廉价边框层在现边框之上、取色胶囊（后续 InsertAtTop）之下。
@@ -6588,6 +6679,9 @@ unsafe fn attach_split_layers(
     })();
     if res.is_err() {
         let _ = blur.sprite.SetIsVisible(false);
+        for sp in reveal_border.edges.iter() {
+            let _ = sp.SetIsVisible(false);
+        }
         let _ = result.sprite.SetIsVisible(false);
         let _ = border.visual.SetIsVisible(false);
         for sp in cheap.edges.iter() {
@@ -6830,13 +6924,14 @@ unsafe fn build_context(
                     );
                 } else {
                 match create_split_layers(&wc.compositor, &device, width, height) {
-                    Ok((blur, result, border, cheap)) => {
-                        match attach_split_layers(&mut wc, &blur, &result, &border, &cheap) {
+                    Ok((blur, result, border, cheap, reveal_border)) => {
+                        match attach_split_layers(&mut wc, &blur, &result, &border, &cheap, &reveal_border) {
                             Ok(()) => {
                                 wc.blur = Some(blur);
                                 wc.result = Some(result);
                                 wc.border = Some(border);
                                 wc.cheap = Some(cheap);
+                                wc.reveal_border = Some(reveal_border);
                                 wc.split = true;
                                 nlog!(
                                     "[hdr-layer] ★ D34 P-3 拆分内容层建成：bg sharp（原 surface）→ bg blur（全窗 FP16 surface，opacity=blur_mix）→ result（compose Tex_Final/v1 → 结果尺寸 FP16 surface）→ border（ShapeVisual，rect/ellipse/free，3px 外扩1.5，SDR 白锚定）→ 取色胶囊（root 顶）；边框最上"
@@ -7503,8 +7598,9 @@ fn note_present(g: &HdrCtx) {
 /// 渲染一帧：Awake 先跑 dim（脏时）；再 composite 合成 → backbuffer → present。
 unsafe fn render_frame(s: &mut LayerState) -> Result<()> {
     // D16：**唯一渲染路径**——每帧（脏时）dim → composite → backbuffer → Present。
-    // 旧 P3「clip 模式内容静态展示、洞只改 clip 属性」已删除：那是压暗第二套载体，
-    // 矩形↔非矩形换载时 Commit 与 Present 之间必夹一帧（露白/双压暗）= 切形状闪。
+    // 矩形选区 Awake 的 Clip 静态呈现已在 render_layers_inner 开头提前返回；
+    // 其余形状/阶段继续走 CSDim → PSMain → backbuffer → Present（唯一 D3D 呈现路径），
+    // 保证矩形↔非矩形/阶段切换时不存在“压暗第二套载体”的中间帧（无露白/双压暗）。
     // ★ 自检模式（NLS_HDR_SELFTEST=1）：跳过全部管线（dim/composite/cbuffer/
     // 纹理上传），直接清屏纯色白帧（scRGB 1.0 = 80 nits）+ Present。用途：
     // 隔离"显示路径"（swapchain + DWM 合成）与"数据/管线"——两屏白 = 显示
@@ -7519,11 +7615,41 @@ unsafe fn render_frame(s: &mut LayerState) -> Result<()> {
     }) {
         return selftest_frame(&s.ctx);
     }
+    // Clip 模式退出统一兜底：任何原因使 selection_clip_eligible 变 false
+    // （松手 / 切阶段 / 隐藏 / 出现 hover）都先清 Clip 与实线边并恢复原路径。
+    if s.reveal_clip_on && !selection_clip_eligible(s) {
+        exit_reveal_selection(s)?;
+    }
     match s.stage {
         Stage::Awake => {
             let mut drag_dim_us = 0u64;
             let mut drag_dim_px = 0u64;
-            if s.dim_dirty {
+            let clip_now = selection_clip_eligible(s);
+            if s.reveal_clip_on && !clip_now {
+                exit_reveal_selection(s)?;
+            }
+            if clip_now {
+                if !s.reveal_clip_on {
+                    // 进入矩形选区 Clip 模式：先把 dim_tex 填成全屏压暗（无洞），供静态 bg 使用
+                    let g = &s.ctx;
+                    run_dim_cs(
+                        g,
+                        None,
+                        s.dim_mix,
+                        DimMaskPass {
+                            mask: None,
+                            mask2: None,
+                            weight: 1.0,
+                            mask_srv: &g.mask_srv,
+                            mask2_srv: &g.mask2_srv,
+                        },
+                    );
+                    s.dim_inited = true;
+                    s.last_hole = None;
+                    s.bg_sharp_dirty = true;
+                }
+                s.dim_dirty = false;
+            } else if s.dim_dirty {
                 // S2：遮罩唯一重建点——只在 MaskKey（形状 + 选区几何）变化时重建
                 // 并上传；桌面内容/帧/阶段变化不改变键 → 不重建。必须在 dim 之前
                 // 确保遮罩与当前选区几何一致（同一命令更新几何与遮罩，单一真源）。
@@ -8223,7 +8349,7 @@ fn fill_hover_cb(s: &LayerState, cb: &mut Cb) -> bool {
 /// D34 P-3：背景层（sharp/blur）Cb。背景内容 = 纯背景（无成品图/无结果边框/无标注）；
 /// sharp 层在仅选区且无成品图边框时仍由 PSMain 画选区虚线框/悬停（S3 语义不改，
 /// 保持逐像素一致）；blur 层恒 blur_mix=1（cross-fade 交给 SpriteVisual.Opacity）。
-fn make_bg_cb(s: &LayerState, blur: bool) -> (Cb, Option<ID3D11ShaderResourceView>) {
+fn make_bg_cb(s: &LayerState, blur: bool, plain: bool) -> (Cb, Option<ID3D11ShaderResourceView>) {
     let g = &s.ctx;
     let mut cb = Cb {
         hole: [0.0; 4],
@@ -8258,7 +8384,7 @@ fn make_bg_cb(s: &LayerState, blur: bool) -> (Cb, Option<ID3D11ShaderResourceVie
     let mut t2_srv = None;
     // 选区边框（S3 虚线/悬停）仍由 PSMain 在 bg sharp 内容内绘制：不进 ShapeVisual，
     // 保持 S3 既有像素与 S3 验收不变；成品图在位后 selection_border_active=false。
-    if !blur && selection_border_active(s) {
+    if !blur && !plain && selection_border_active(s) {
         if let Some(mr) = s.mask_rect {
             cb.mask_rect = [
                 mr.x as f32,
@@ -8299,7 +8425,7 @@ fn make_bg_cb(s: &LayerState, blur: bool) -> (Cb, Option<ID3D11ShaderResourceVie
             t2_srv = Some(g.mask_sd_srv.clone());
         }
     }
-    if !blur {
+    if !blur && !plain {
         let _ = fill_hover_cb(s, &mut cb);
     }
     (cb, t2_srv)
@@ -8308,9 +8434,15 @@ fn make_bg_cb(s: &LayerState, blur: bool) -> (Cb, Option<ID3D11ShaderResourceVie
 /// D34 P-3：把背景内容（PSMain）画进指定 composition swapchain 的 backbuffer
 /// （不 Present，由 render_layers_inner 统一决定节拍层）。blur=false → bg sharp
 /// （模式 0，sharp=dim_tex）；blur=true → bg blur（模式 1，blur_mix=1，读 small1）。
-unsafe fn draw_bg_layer(s: &LayerState, swapchain: &IDXGISwapChain4, blur: bool) -> Result<()> {
+unsafe fn draw_bg_layer(
+    s: &LayerState,
+    swapchain: &IDXGISwapChain4,
+    blur: bool,
+    reveal: bool,
+    plain: bool,
+) -> Result<()> {
     let g = &s.ctx;
-    let (cb, t2_srv) = make_bg_cb(s, blur);
+    let (cb, t2_srv) = make_bg_cb(s, blur, plain);
     update_cb(g, &cb);
     let backbuffer: ID3D11Texture2D = swapchain.GetBuffer(0)?;
     let mut rtv: Option<ID3D11RenderTargetView> = None;
@@ -8334,10 +8466,12 @@ unsafe fn draw_bg_layer(s: &LayerState, swapchain: &IDXGISwapChain4, blur: bool)
     g.ctx.PSSetShader(Some(&g.ps), None);
     g.ctx.PSSetConstantBuffers(0, Some(&[Some(g.cb.clone())]));
     let has_sel = t2_srv.is_some();
-    g.ctx.PSSetShaderResources(
-        0,
-        Some(&[Some(g.dim_srv.clone()), None, t2_srv.clone()]),
-    );
+    let bg_srv = if reveal {
+        g.src_srv.clone()
+    } else {
+        g.dim_srv.clone()
+    };
+    g.ctx.PSSetShaderResources(0, Some(&[Some(bg_srv), None, t2_srv.clone()]));
     g.ctx.PSSetShaderResources(
         4,
         Some(&[if blur {
@@ -8608,6 +8742,8 @@ fn update_pose_visuals(s: &mut LayerState) -> Result<()> {
     if let Some(b) = wc.blur.as_mut() {
         let target = if s.stage == Stage::Annotate {
             s.blur_mix.clamp(0.0, 1.0)
+        } else if s.reveal_clip_on {
+            1.0
         } else {
             0.0
         };
@@ -9128,6 +9264,183 @@ fn finalize_compositor_place_animation(
     s.place_anim.take().and_then(|a| a.done)
 }
 
+/// 矩形选区的合成器 Clip 根因修复（2026-12-31）：
+/// Awake + 矩形选区 + 无窗口 hover + WinRT 分层可用时启用（不要求后端手势：
+/// 新建、移动、缩放以及前端 `Cmd::Dim` 驱动的拖动都走这里）。
+/// 激活期间内容静态（bg sharp=全压暗、blur surface=全亮内容），洞变化只改
+/// InsetClip / 四条虚线边 SpriteVisual / 悬停边颜色；零 D3D 重绘、零 Present。
+/// 边界变化一律只在合成器属性层提交，退出后沿用原 CSDim+PSMain 路径重绘一次。
+fn selection_clip_eligible(s: &LayerState) -> bool {
+    s.overlay_visible
+        && matches!(s.stage, Stage::Awake)
+        && s.sel_hole.is_some()
+        && s.hole.is_some()
+        && s.hole_mode == 0
+        // 只接管“纯选区编辑态”：成品图/过渡动画/压暗渐入/窗口 hover 过渡
+        // 任一在场都继续走 PSMain（否则静态内容会冻住这些动画的中间值）。
+        && s.result.is_none()
+        && s.place_anim.is_none()
+        && s.dim_fade.is_none()
+        && s.hover.is_none()
+        && s.hover_pose.is_none()
+        && s.hover_anim.is_none()
+        && s.hover_dim_w0.is_none()
+        && s.ctx
+            .winrt
+            .as_ref()
+            .map(|w| w.split && w.blur.is_some() && w.reveal_border.is_some())
+            .unwrap_or(false)
+}
+
+unsafe fn apply_reveal_visuals(s: &mut LayerState) -> Result<()> {
+    let (w, h) = (s.ctx.w as f32, s.ctx.h as f32);
+    let hole = s.hole;
+    let z = s.hint.map(|h| h.zone).unwrap_or(edge_hint::Zone::None);
+    let Some(wc) = s.ctx.winrt.as_mut() else {
+        return Ok(());
+    };
+    if let Some(b) = wc.blur.as_ref() {
+        if let Some(hl) = hole {
+            let l = (hl.x as f32).clamp(0.0, w);
+            let t = (hl.y as f32).clamp(0.0, h);
+            let r = ((hl.x + hl.width) as f32).clamp(0.0, w);
+            let bt = ((hl.y + hl.height) as f32).clamp(0.0, h);
+            b.clip.SetLeftInset(l)?;
+            b.clip.SetTopInset(t)?;
+            b.clip.SetRightInset((w - r).max(0.0))?;
+            b.clip.SetBottomInset((h - bt).max(0.0))?;
+        }
+    }
+    if let Some(rb) = wc.reveal_border.as_mut() {
+        if let Some(hl) = hole {
+            let x = hl.x as f32;
+            let y = hl.y as f32;
+            let ww = hl.width as f32;
+            let hh = hl.height as f32;
+            use crate::core::edge_hint::{Zone, BORDER_WIDTH_PX, HOVER_WIDTH_PX};
+            let margin = HOVER_WIDTH_PX;
+            let hover = [
+                matches!(z, Zone::Top | Zone::TopLeft | Zone::TopRight),
+                matches!(z, Zone::Bottom | Zone::BottomLeft | Zone::BottomRight),
+                matches!(z, Zone::Left | Zone::TopLeft | Zone::BottomLeft),
+                matches!(z, Zone::Right | Zone::TopRight | Zone::BottomRight),
+            ];
+            // 角区命中时两条相邻边一起加粗/提亮（PSMain 只提亮角区局部像素，
+            // 这里取整边近似——反馈方向一致，不引入额外细分 visual）。
+            let th = [0, 1, 2, 3].map(|i| {
+                if hover[i] {
+                    HOVER_WIDTH_PX
+                } else {
+                    BORDER_WIDTH_PX
+                }
+            });
+            // [上, 下, 左, 右]：与 PSMain 选区边框一致，环在选区外侧 d∈[0,hw)；
+            // 可视框比选区外扩 margin，角区与选区四角严丝合缝。虚线相位：
+            // PSMain 水平边取 px-bb.x、垂直边取 py-bb.y，渐变起点已偏移 margin，
+            // 所以扩出去的角区不改变虚线相位（粗细变化也不改）。
+            let geo = [
+                (x - margin, y - th[0], ww + 2.0 * margin, th[0]),
+                (x - margin, y + hh, ww + 2.0 * margin, th[1]),
+                (x - th[2], y - margin, th[2], hh + 2.0 * margin),
+                (x + ww, y - margin, th[3], hh + 2.0 * margin),
+            ];
+            let show = ww > 0.0 && hh > 0.0;
+            for (sp, (ex, ey, ew, eh)) in rb.edges.iter().zip(geo.iter()) {
+                sp.SetIsVisible(show)?;
+                if show {
+                    sp.SetOffset(Vector3::new(*ex, *ey, 0.0))?;
+                    sp.SetSize(Vector2::new(*ew, *eh))?;
+                }
+            }
+            // 悬停提亮：PSMain 对命中区 `bc × 1.25`（线性域）。这里改虚线实段
+            // 两处 stop 的颜色；只在该边 hover 状态翻转时提交一次（非逐帧）。
+            for (i, &hv) in hover.iter().enumerate() {
+                if rb.hover[i] != hv {
+                    let k = if hv { 1.25 } else { 1.0 };
+                    let c = edge_hint::BORDER_COLOR_LINEAR;
+                    let col = Color {
+                        A: 255,
+                        R: linear_to_srgb_u8(c[0] * k),
+                        G: linear_to_srgb_u8(c[1] * k),
+                        B: linear_to_srgb_u8(c[2] * k),
+                    };
+                    let stops = rb.brushes[i].ColorStops()?;
+                    stops.GetAt(0)?.SetColor(col)?;
+                    stops.GetAt(1)?.SetColor(col)?;
+                    rb.hover[i] = hv;
+                }
+            }
+        } else {
+            for sp in rb.edges.iter() {
+                sp.SetIsVisible(false)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+unsafe fn enter_reveal_selection(s: &mut LayerState) -> Result<()> {
+    let (sc, blur_sc) = {
+        let wc = s.ctx.winrt.as_ref().ok_or_else(|| Error::new(E_FAIL, "winrt absent"))?;
+        let b = wc.blur.as_ref().ok_or_else(|| Error::new(E_FAIL, "blur absent"))?;
+        (s.ctx.swapchain.clone(), b.swapchain.clone())
+    };
+    // bg sharp = 全压暗静态底（dim 已由 render_frame 全屏填成无洞压暗）
+    draw_bg_layer(s, &sc, false, false, true)?;
+    // blur surface 复用为 reveal：原始全亮内容（src_tex），不含边框/hover
+    draw_bg_layer(s, &blur_sc, false, true, true)?;
+    if let Some(wc) = s.ctx.winrt.as_mut() {
+        if let Some(b) = wc.blur.as_mut() {
+            b.sprite.SetClip(&b.clip)?;
+            b.sprite.SetOpacity(1.0)?;
+            b.opacity = 1.0;
+        }
+    }
+    apply_reveal_visuals(s)?;
+    blur_sc.Present(0, DXGI_PRESENT(0)).ok()?;
+    sc.Present(1, DXGI_PRESENT(0)).ok()?;
+    note_present(&s.ctx);
+    pump_winrt_batch(1);
+    s.bg_sharp_dirty = false;
+    s.bg_blur_dirty = false;
+    s.result_dirty = false;
+    s.dragging_clip_log();
+    Ok(())
+}
+
+impl LayerState {
+    fn dragging_clip_log(&self) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            crate::nlog!(
+                "[hdr-layer] ★ 矩形选区走合成器 Clip 路径：内容静态 Present 一次，洞变化仅改 InsetClip/四边（零 D3D 重绘、零 Present）"
+            );
+        });
+    }
+}
+
+unsafe fn exit_reveal_selection(s: &mut LayerState) -> Result<()> {
+    if let Some(wc) = s.ctx.winrt.as_mut() {
+        if let Some(b) = wc.blur.as_mut() {
+            b.sprite.SetClip(None::<&CompositionClip>)?;
+            b.sprite.SetOpacity(0.0)?;
+            b.opacity = 0.0;
+        }
+        if let Some(rb) = wc.reveal_border.as_ref() {
+            for sp in rb.edges.iter() {
+                sp.SetIsVisible(false)?;
+            }
+        }
+    }
+    s.reveal_clip_on = false;
+    s.dim_dirty = true;
+    s.dim_inited = false;
+    s.last_hole = None;
+    s.bg_sharp_dirty = true;
+    s.mark_dirty();
+    Ok(())
+}
+
 /// D34 P-3/P-4：分层渲染帧。只重绘内容脏的层；姿态/几何参数每拍同步；Present 仅发生
 /// 在内容重绘的层上（静止仅视觉属性变化时 0 Present）。P-4 起过渡动画在合成器
 /// 时间线上跑：待起表时本帧先把内容按终态几何一次烘好并 Present，再起表；之后
@@ -9141,6 +9454,17 @@ unsafe fn render_layers_inner(s: &mut LayerState) -> Result<()> {
         .map(|a| a.compositor && a.started)
         .unwrap_or(false)
     {
+        return Ok(());
+    }
+    // 矩形选区 Clip 根因修复：激活后洞变化只更新 WinRT Clip/边框，直接返回
+    // （无 D3D 重绘、无 Present；首次进入时静态内容 Present 一次）。
+    if selection_clip_eligible(s) {
+        if !s.reveal_clip_on {
+            enter_reveal_selection(s)?;
+            s.reveal_clip_on = true;
+        } else {
+            apply_reveal_visuals(s)?;
+        }
         return Ok(());
     }
     let d48_t0 = std::time::Instant::now();
@@ -9207,7 +9531,7 @@ unsafe fn render_layers_inner(s: &mut LayerState) -> Result<()> {
     if s.bg_sharp_dirty {
         let sc = s.ctx.swapchain.clone();
         let t_bg = std::time::Instant::now();
-        draw_bg_layer(s, &sc, false)?;
+        draw_bg_layer(s, &sc, false, false, false)?;
         s.anim_stats.content_rebuilds = s.anim_stats.content_rebuilds.wrapping_add(1);
         if drag_log_on() {
             s.drag.bg_us = s.drag.bg_us.wrapping_add(t_bg.elapsed().as_micros() as u64);
@@ -9225,7 +9549,7 @@ unsafe fn render_layers_inner(s: &mut LayerState) -> Result<()> {
             .as_ref()
             .and_then(|w| w.blur.as_ref().map(|b| b.swapchain.clone()))
             .ok_or(Error::from(E_FAIL))?;
-        draw_bg_layer(s, &sc, true)?;
+        draw_bg_layer(s, &sc, true, false, false)?;
         s.anim_stats.content_rebuilds = s.anim_stats.content_rebuilds.wrapping_add(1);
         s.bg_blur_dirty = false;
         drew_blur = true;

@@ -4,6 +4,40 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.13 — 根治选区拖拽整屏重绘卡顿：矩形选区改回合成器 Clip 静态呈现（2026-12-31）
+
+> **状态**：已发布 GitHub Release `v0.1.13`（安装包未代码签名）。包含 0.1.12 的全部改动。
+
+### 根因：0.1.12 只换了显卡，没改“每帧全屏重画 + Present”的呈现模型
+
+- 0.1.12 日志已确认 HDR 层落在 Intel Arc 140T（落点屏适配器），但 Awake 期每次选区 hole 变化仍由应用重算 CSDim 增量、`draw_bg_layer` 全并集重画（双屏并集 6720×2160）再 `Present`（flip model）。一次 12 秒真实慢速拖拽（日志 `[gesture] end（采样 1190 次，洞变化 312 次）`）≈ **312 次全屏重绘 + 312 次 Present**；同次 WGC 取帧 178ms、FP16 裁剪 40.6ms、保存 102.6ms、380ms 过渡均正常，无 WGC 错误、无 GPU TDR。卡顿与 A 卡占用高来自呈现模型，不是捕获或驱动。
+- 同源历史：`docs/5-历史/旧版/已退役文档/02-底层重构设计.md` 与旧提交 `8007e4c` 的 P3 方案已给出正解——内容只 Present 一次、压暗用黑色层、洞用合成器 Clip 露出同一份静态内容，洞变化只改 `ClipRect`；D34 WinRT 迁移时旧 Clip 被删除，退回每帧重画，缺陷回归。
+- 0.1.12 的“跟随落点屏适配器”修复继续保留（它修的是默认落在 AMD 的问题）；本版修的是即使只剩一张卡也存在的整屏重绘。
+
+### 修复：矩形选区 Awake 统一走合成器 Clip（`hdr_layer.rs`）
+
+- 启用条件（`selection_clip_eligible`）：Awake + 矩形选区 + 无成品图/过渡动画/压暗渐入/窗口 hover + WinRT 分层可用。**不再要求后端 gesture**，新建、移动、缩放（含前端 `Cmd::Dim` 驱动）全部覆盖；椭圆/自由形/窗口 hover/标注期仍走原 CSDim+PSMain 路径。
+- 进入时静态呈现一次：`dim_tex` 全屏压暗（mask=None 只跑一次）→ `bg sharp` 画全压暗底、`blur surface` 复用为全亮内容（绑定 `src_srv`），洞用 WinRT `InsetClip` 裁出（`enter_reveal_selection`）；此后 hole 变化只改 clip 的四个 inset（`apply_reveal_visuals`）。
+- 选区虚线边框也改为合成器属性：四条 `SpriteVisual` + `CompositionLinearGradientBrush`（`MappingMode::Absolute` + `ExtendMode::Wrap`，6px 实/6px 空 = 12px 周期，相位对齐选区左上角；几何外扩常量 `HOVER_WIDTH_PX`，四边角区无缺口）；悬停时该边 3→4px 并把实段线性色 ×1.25（只在该边 hover 翻转时提交颜色），角区命中按整条相邻边近似（PSMain 为角区局部高亮，差异见 `limitations.md` 第 14 条）。
+- 退出（确认 / 切阶段 / 隐藏 / 条件失效）统一 `exit_reveal_selection`：摘掉 `SetClip`、隐藏虚线边、恢复 `dim_dirty/bg_sharp_dirty` 并置脏，下一帧由 CSDim+PSMain 重画精确画面；`Stage(Annotate)` 仍按既有流程重建 blur。
+- 新增回归守卫第 62 条（共 **72 条**）。
+
+### 验证
+
+- 本机 debug 实机（Intel Arc 140T 落点屏适配器；`NLS_HDR_FRAMELOG=1 NLS_HDR_DRAGLOG=1`）：
+  - 真实慢速拖拽：`[gesture] end（采样 188 次，洞变化 81 次）`，进入 Clip 路径只多 1 帧 Present（第 5 帧）；拖拽期间 `[draglog]` 每帧 0.04–1.02ms、`Present=0.00ms×0`、`bgSharp=0.00ms(否)`、`dimCS=0.00ms(0px)`、`遮罩重建=否`。
+  - 拖拽结束后真实鼠标移动选区 + 边缘缩放（各 123 采样 / 51 洞变化），期间先悬停顶边再两段拖动：Present 日志行数 **26 → 26 → 26（零新增）**，`[draglog]` 同上。
+  - Enter 确认（Clip 仍激活时）：`confirm capturing → capture.done → placing`，Result 纹理 200×100、compose 管线 200×100、P-4 时间线 380ms（动画期 Present=0）、`anim.done placing → marking`；Esc 正常退出；本次会话日志无 ERROR/WARN，总 Present 9 帧（起步 1–4、进入 Clip 第 5、确认/标注 6–9）。
+  - 注：HDR 原生层无法用 GDI/WGC 截到画面验证像素，虚线边框/悬停提亮观感需用户实机肉眼确认（见 `limitations.md` 第 14 条）。
+- `verify-all.ps1`（应用 0.1.13）：全过——vue-tsc / screen-ui / check-motion / check-known-defects **72** / clippy `-D warnings` / cargo test **296 passed / 26 ignored** / GPU smoke **26 passed** / build。
+- release 构建：`release-build.ps1` 成功（NSIS 安装包 + 便携 zip，`custom-protocol` 指纹校验通过）。
+  - `NanaShot-Setup-0.1.13-x64.exe`（17,499,252 B）SHA256 `54e97b4b4ef65b90f6ad66863f35ba9820c3ff785601753ff23c601bdbf224d9`
+  - 便携主 exe（27,909,120 B）SHA256 `ffb58bfd5398a04b509e7fec53675186a5ff967914ecd24ff75c2c57b5678898`
+  - `NanaShot-0.1.13-windows-x64-portable.zip`（SHA256 见 GitHub Release 资产与 `发布产物/编译产物`）
+- release 安装版：silent 安装 0.1.13 成功（exit 0），`%LOCALAPPDATA%\NanaShot\NanaShot.exe` 版本 0.1.13（27,909,120 B；安装包内 exe 带 bundle type 标记，与便携主 exe 哈希不同，属既有上游行为）；启动日志确认 `进程启动 v0.1.13`，安装版进程运行正常。用户设置保持 0.1.12 时原值（测试前备份与当前 SHA256 一致）。
+
+---
+
 ## 0.1.12 — 混合 GPU / 外接显卡多屏：HDR 原生层跟随落点屏适配器（2026-12-31）
 
 > **状态**：已发布 GitHub Release `v0.1.12`（安装包未代码签名）。包含 0.1.11 的全部改动。
