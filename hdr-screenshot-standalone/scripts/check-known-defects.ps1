@@ -820,14 +820,19 @@ Assert-True "HDR 原生层绑定落点屏所属适配器（修混合 GPU/eGPU �
    $hdrRaw.Contains('log_hdr_adapter(&v.0') -and
    $libRaw.Contains('Some(landing_mon)'))
 
-# 62) 矩形选区 Awake 走合成器 Clip（2026-12-31 根治拖拽整屏重绘卡顿）：
-#     内容静态 Present 一次，选区变化只改 WinRT InsetClip / 四条虚线 SpriteVisual 边
-#     （零 D3D 重绘、零 Present）；不再要求后端手势（新建/移动/缩放都走此路径）。
-#     仅 Awake + 矩形 + 无窗口 hover + WinRT 分层可用；非矩形/其余阶段仍走 CSDim+PSMain。
-Assert-True "Awake 矩形选区走合成器 Clip（零逐帧重绘/Present，覆盖移动缩放）" `
-  ($hdrRaw.Contains('InsetClip') -and
+# 62) 矩形选区 Awake 的零整窗重合成呈现（2026-12-31 根治拖拽卡顿；0.1.14 修补 0.1.13 的
+#     整窗 InsetClip 与前端 DOM 尺寸标签仍致 DWM 整窗跨适配器重合成）：
+#     HDR 主窗口压暗底静态 Present 一次；选区亮框是独立小 top-level 窗口（自有 WinRT
+#     DesktopWindowTarget，Stretch=None 的 surface brush 采样冻结帧，1:1），只移动/缩放
+#     该小窗口（零 D3D 重绘、零 Present、DWM 脏区 = 小窗口新旧位置）。
+#     前端全并集 WebView2 中拖拽期不再更新 DOM 尺寸标签（否则每帧整窗重合成）。
+#     仅 Awake + 矩形 + 无窗口 hover/动画/成品图 + WinRT 分层可用；不要求后端 gesture。
+Assert-True "Awake 矩形选区独立亮框窗口 + 拖拽期不重绘全并集 WebView（零整窗重合成）" `
+  ($hdrRaw.Contains('struct RevealWindow') -and
+   $hdrRaw.Contains('unsafe fn create_reveal_window(') -and
+   $hdrRaw.Contains('CreateDesktopWindowTarget(hwnd, false)') -and
+   $hdrRaw.Contains('CompositionStretch::None') -and
    $hdrRaw.Contains('struct RevealBorder') -and
-   $hdrRaw.Contains('CreateInsetClipWithInsets') -and
    $hdrRaw.Contains('CompositionLinearGradientBrush') -and
    $hdrRaw.Contains('CompositionGradientExtendMode::Wrap') -and
    $hdrRaw.Contains('fn selection_clip_eligible(s: &LayerState) -> bool') -and
@@ -837,11 +842,14 @@ Assert-True "Awake 矩形选区走合成器 Clip（零逐帧重绘/Present，覆
    $hdrRaw.Contains('unsafe fn apply_reveal_visuals(s: &mut LayerState) -> Result<()>') -and
    $hdrRaw.Contains('unsafe fn enter_reveal_selection(s: &mut LayerState) -> Result<()>') -and
    $hdrRaw.Contains('unsafe fn exit_reveal_selection(s: &mut LayerState) -> Result<()>') -and
-   $hdrRaw.Contains('b.sprite.SetClip(&b.clip)') -and
-   $hdrRaw.Contains('b.sprite.SetClip(None::<&CompositionClip>)') -and
+   $hdrRaw.Contains('w.reveal_window.is_some()') -and
+   $hdrRaw.Contains('rw.frame_brush.SetOffset(Vector2::new(-x, -y))') -and
+   -not $hdrRaw.Contains('CreateInsetClipWithInsets') -and
+   -not $hdrRaw.Contains('b.sprite.SetClip') -and
    $hdrRaw.Contains('draw_bg_layer(s, &blur_sc, false, true, true)') -and
-   $hdrRaw.Contains('矩形选区走合成器 Clip 路径') -and
-   $hdrRaw.Contains('退出 Clip 模式后必须立刻重绘一次精确的 CSDim+PSMain 路径'))
+   $hdrRaw.Contains('矩形选区走独立亮框窗口') -and
+   $hdrRaw.Contains('退出 Clip 模式后必须立刻重绘一次精确的 CSDim+PSMain 路径') -and
+   (Get-Content -Raw -Encoding UTF8 $overlay).Contains('v-if="sel.active && dragState === ''none'' && !confirmed"'))
 
 ""
 "结果: $checks 条断言，$fail 条失败"

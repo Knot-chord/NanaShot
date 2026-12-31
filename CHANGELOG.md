@@ -4,6 +4,41 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.14 — 根治拖拽卡顿的真正来源：DWM 整窗跨适配器重合成（2026-12-31）
+
+> **状态**：已发布 GitHub Release `v0.1.14`（安装包未代码签名）。包含 0.1.13 的全部改动。本版替代 0.1.13 的呈现实现（0.1.13 只消除了应用侧重绘/Present，未消除 DWM 重合成）。
+
+### 根因（GPU 引擎计数器实测）：应用已零重绘，但 DWM 把整幅并集窗口在两块卡上每帧重合成
+
+- 用户实测 0.1.13 仍卡。用 `\\GPU Engine(*)\\Utilization Percentage` 按进程/引擎/GPU 采样（真实 9.4s 慢拖、`[gesture] end（采样 607 次，洞变化 301 次）`，应用 `Present=0`、`bgSharp=0`、`dimCS=0`）：
+  - 0.1.13（整窗 `InsetClip`）：拖拽期间 **dwm.exe：AMD 3D = 42–44%**（静止基线 1%），AMD 总计 3D = 44–45%、copy 5–12%；NanaShot 主进程 GPU ≈0–2%，WebView2 ≈0。
+  - 把亮区改成主窗口内的小 sprite（仍在 6720×2160 主窗口里）：**dwm AMD 3D 仍 44%** → DWM 只要主窗口视觉树有变化就整窗重合成，与脏区大小无关。
+  - 同时，前端选区“尺寸标签”位于全并集 **WebView2 窗口（6720×2160）** 内，拖拽中每个 pointermove 都改其位置与 `W × H` 文本 → WebView2 每帧提交整窗新帧，DWM 同样整窗重合成。**只修 HDR 层（0.1.13）不足以去掉这笔开销**；之前只测了应用线程耗时（<1ms），漏掉了 DWM 侧整窗合成成本。
+  - 结论：卡顿不是“应用画得慢”或调度差，而是**每帧让一个跨两块屏、6720×2160 的窗口变脏**，DWM 不得不在 Intel（落点屏）与 AMD（另一块屏）上各重合成一次整窗。
+
+### 修复
+
+- **HDR 层（`hdr_layer.rs`）**：Awake 矩形选区的亮框改为**独立小 top-level 窗口**（`RevealWindow`，类 `nahida_hdr_reveal`，owner=主 overlay，`WS_EX_TRANSPARENT|NOACTIVATE|NOREDIRECTIONBITMAP`，排除截屏）：
+  - 自有 WinRT `DesktopWindowTarget`（同一 `Compositor`）；内含选区大小的 frame `SpriteVisual`（`CompositionSurfaceBrush`，`Stretch=None` + `Offset=-选区原点`，从冻结帧 1:1 采样）与四条虚线边（渐变 brush 相位对齐不变）。
+  - 每帧只对一个“选区 + 4px 边框”大小的小窗口做 `SetWindowPos` 与少量属性更新；**主窗口压暗底的视觉树在拖动期间完全不改**，全屏亮帧只烘入 blur surface 一次。
+  - 进入/退出 Clip、阶段切换、降级回退逻辑不变（失败回退 CSDim+PSMain）；新建/移动/缩放全部覆盖；仍不要求后端 gesture。
+- **前端（`OverlayWindow.vue`）**：拖拽/缩放期间（`dragState !== 'none'`）隐藏 DOM `.size-label`，松开后与工具条一起恢复；消除 WebView2 每帧整窗提交。尺寸数值在拖拽中不再实时显示（见限制 14）。
+- 回归守卫第 62 条更新（仍共 **72 条**）：断言独立亮框窗口 + `Stretch=None` 采样 + 无整窗 InsetClip + 前端拖拽期不更新尺寸标签。
+
+### 验证（同一测量口径，真实鼠标拖动）
+
+- 修复后 debug 实机（Intel Arc 140T，`[gesture] end（采样 607 次，洞变化 301 次）`，draglog 帧间隔 ~16ms、`Present=0.00ms×0`、`bgSharp=0.00ms(否)`、`dimCS=0.00ms(0px)`、遮罩重建=否）：
+  - 拖拽期间：**dwm.exe AMD 3D = 1%**（与静止基线一致；修复前 42–44%）、Intel 3D = 4–6%、AMD 3D 总量 = 4%（基线）、NanaShot 主进程 GPU ≈0%（采样期间应用只多 1 帧 Present：进入亮框窗口时第 4 帧）。帧日志无尖峰；无 ERROR/WARN。
+  - 结论：整窗跨适配器重合成消失；拖动 301 次洞变化全程 60Hz 更新、零应用重绘、零 Present。
+- `verify-all.ps1`（0.1.14）：全过——vue-tsc / screen-ui / check-motion / check-known-defects **72** / clippy `-D warnings` / cargo test **296 passed / 26 ignored** / GPU smoke **26 passed** / build。
+- release 构建：`release-build.ps1` 成功（NSIS 安装包 + 便携 zip，`custom-protocol` 指纹校验通过）。
+  - `NanaShot-Setup-0.1.14-x64.exe`（17,497,440 B）SHA256 `18853f6ebce7b21f632eaa2f244ff1565bd6ba60bc27115aef3a5d7cdc2c6682`
+  - 便携主 exe（27,904,000 B）SHA256 `7140c07ac6c0c46ae4c204f524b87e72dde6408699c5ffcfc11dc0eab459d948`
+  - `NanaShot-0.1.14-windows-x64-portable.zip`（SHA256 见 GitHub Release 资产与 `发布产物/编译产物`）
+- release 安装版：silent 安装 0.1.14 成功，`%LOCALAPPDATA%\NanaShot\NanaShot.exe` 版本 0.1.14；启动日志确认 `进程启动 v0.1.14`，进程运行正常；用户设置保持 0.1.13 时原值（测试前备份哈希一致）。
+
+---
+
 ## 0.1.13 — 根治选区拖拽整屏重绘卡顿：矩形选区改回合成器 Clip 静态呈现（2026-12-31）
 
 > **状态**：已发布 GitHub Release `v0.1.13`（安装包未代码签名）。包含 0.1.12 的全部改动。
