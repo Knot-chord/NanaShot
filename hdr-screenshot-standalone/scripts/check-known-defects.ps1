@@ -825,7 +825,8 @@ Assert-True "HDR 原生层绑定落点屏所属适配器（修混合 GPU/eGPU �
 #     HDR 主窗口压暗底静态 Present 一次；选区亮框是独立小 top-level 窗口（自有 WinRT
 #     DesktopWindowTarget，Stretch=None 的 surface brush 采样冻结帧，1:1），只移动/缩放
 #     该小窗口（零 D3D 重绘、零 Present、DWM 脏区 = 小窗口新旧位置）。
-#     前端全并集 WebView2 中拖拽期不再更新 DOM 尺寸标签（否则每帧整窗重合成）。
+#     前端全并集 WebView2 中拖拽期不更新矩形尺寸标签（否则每帧整窗重合成）；0.1.16 起
+#     矩形的实时尺寸标签改由亮框小窗口内的原生 D2D 胶囊承担（DOM 标签只服务椭圆/自由形）。
 #     仅 Awake + 矩形 + 无窗口 hover/动画/成品图 + WinRT 分层可用；不要求后端 gesture。
 Assert-True "Awake 矩形选区独立亮框窗口 + 拖拽期不重绘全并集 WebView（零整窗重合成）" `
   ($hdrRaw.Contains('struct RevealWindow') -and
@@ -849,7 +850,9 @@ Assert-True "Awake 矩形选区独立亮框窗口 + 拖拽期不重绘全并集 
    $hdrRaw.Contains('draw_bg_layer(s, &blur_sc, false, true, true)') -and
    $hdrRaw.Contains('矩形选区走独立亮框窗口') -and
    $hdrRaw.Contains('退出 Clip 模式后必须立刻重绘一次精确的 CSDim+PSMain 路径') -and
-   (Get-Content -Raw -Encoding UTF8 $overlay).Contains('v-if="sel.active && dragState === ''none'' && !confirmed"'))
+   $hdrRaw.Contains('render_label_bgra') -and
+   $hdrRaw.Contains('CopyResource(&bb, &rw.label_tex)') -and
+   (Get-Content -Raw -Encoding UTF8 $overlay).Contains('v-if="sel.active && sel.shape !== ''rect'' && !confirmed"'))
 
 # 63) 选区交互（S3 命中轮询）只读选区事实源 sel_hole，与渲染层彻底解耦（2026-01-02）：
 #     0.1.13 起 Clip 快路径跳过 ensure_mask → mask_rect=None → 旧 hint 门（复用
@@ -870,6 +873,19 @@ Assert-True "选区交互 S3 命中轮询只读 sel_hole（与渲染/mask 状态
    $pollFn.Contains('MaskSpec::new(sel.mode, sel.hole, sel.poly.clone())') -and
    $pollFn -notmatch 'mask_rect' -and
    $pollFn -notmatch 's\.hole\b')
+
+# 64) 原生尺寸标签（2026-01-02，0.1.16）：矩形选区拖拽中的实时 W×H 不再由全并集
+#     WebView2 每帧重绘（那会让 DWM 整窗重合成），而是画在亮框小窗口内的小 BGRA8
+#     composition surface（D2D/DirectWrite 胶囊，文本变化才重画）+ CopyResource→Present。
+#     椭圆/自由形仍用 DOM 标签（仅它们显示，且拖拽中保持实时，保留取整读数）。
+$hdrChromeRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $tauri "hdr_chrome.rs")
+Assert-True "矩形选区拖拽中实时尺寸标签走原生小窗口（不经全并集 WebView）" `
+  ($hdrChromeRaw.Contains('pub unsafe fn render_label_bgra') -and
+   $hdrRaw.Contains('const LABEL_TEX_W: u32 = 400;') -and
+   $hdrRaw.Contains('if rw.label_text != text || rw.label_h <= 0.0 {') -and
+   $hdrRaw.Contains('d3d_ctx.CopyResource(&bb, &rw.label_tex)') -and
+   $hdrRaw.Contains('rw.label_sprite.SetIsVisible(false)?;') -and
+   (Get-Content -Raw -Encoding UTF8 $overlay).Contains('v-if="sel.active && sel.shape !== ''rect'' && !confirmed"'))
 
 ""
 "结果: $checks 条断言，$fail 条失败"

@@ -250,4 +250,115 @@ impl TitleRenderer {
             h: height,
         })
     }
+
+    /// 0.1.16：选区尺寸标签（与旧 DOM `.size-label` 同款胶囊：12px 微软雅黑 / 左右 8px
+    /// 上下 2px / 圆角 4px / 前景 #f2f8ee / 底 rgba(38,52,38,.78)），画进给定
+    /// **B8G8R8A8_UNORM 预乘**面的左上角（sRGB 域，WinRT 合成器直接显示，按 DWM SDR
+    /// 白锚定）。返回实际占用 (w,h)；其余区域清为透明。只供小尺寸原生标签窗口使用，
+    /// 不再经过全并集 WebView2（避免整窗重合成）。
+    pub unsafe fn render_label_bgra(
+        &self,
+        surface: &IDXGISurface,
+        text: &str,
+        scale: f64,
+        max_w: u32,
+        max_h: u32,
+    ) -> windows::core::Result<(u32, u32)> {
+        let k = if scale.is_finite() && scale > 0.0 {
+            scale as f32
+        } else {
+            1.0
+        };
+        let pad_x = TITLE_PAD_X * k;
+        let font_px = (TITLE_FONT_PX * k).max(1.0);
+        let height = (TITLE_HEIGHT_PX * k).round().max(1.0) as u32;
+        let tf = self.text_format(font_px)?;
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        // 测量自然宽（不换行）
+        let measure = self
+            .dw
+            .CreateTextLayout(&wide, &tf, 100000.0, height as f32)
+            ?;
+        measure.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        measure.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        measure.GetMetrics(&mut metrics)?;
+        let natural = if metrics.widthIncludingTrailingWhitespace.is_finite()
+            && metrics.widthIncludingTrailingWhitespace > 0.0
+        {
+            metrics.widthIncludingTrailingWhitespace
+        } else {
+            metrics.width.max(1.0)
+        };
+        let content_w = natural.max(1.0).min((max_w as f32 - 2.0 * pad_x).max(1.0));
+        let tex_w = ((content_w + 2.0 * pad_x).ceil() as u32).clamp(1, max_w.max(1));
+        let height = height.clamp(1, max_h.max(1));
+        let layout = self
+            .dw
+            .CreateTextLayout(&wide, &tf, content_w, height as f32)
+            ?;
+        layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+        layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        let bmp_props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+            colorContext: ManuallyDrop::new(None),
+        };
+        let target = self
+            .ctx
+            .CreateBitmapFromDxgiSurface(surface, Some(&bmp_props))
+            ?;
+        self.ctx.SetTarget(&target);
+        // 胶囊底 / 文本（sRGB 值；BGRA8 目标不再做 scRGB 换算）
+        let bg = D2D1_COLOR_F {
+            r: 38.0 / 255.0,
+            g: 52.0 / 255.0,
+            b: 38.0 / 255.0,
+            a: 0.78,
+        };
+        let bg_brush = self.ctx.CreateSolidColorBrush(&bg, None)?;
+        let fg = D2D1_COLOR_F {
+            r: 242.0 / 255.0,
+            g: 248.0 / 255.0,
+            b: 238.0 / 255.0,
+            a: 1.0,
+        };
+        let fg_brush = self.ctx.CreateSolidColorBrush(&fg, None)?;
+        self.ctx.BeginDraw();
+        let zero = D2D1_COLOR_F {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.0,
+        };
+        self.ctx.Clear(Some(&zero as *const D2D1_COLOR_F));
+        let rr = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: tex_w as f32,
+                bottom: height as f32,
+            },
+            radiusX: TITLE_RADIUS * k,
+            radiusY: TITLE_RADIUS * k,
+        };
+        self.ctx
+            .FillRoundedRectangle(&rr as *const D2D1_ROUNDED_RECT, &bg_brush);
+        self.ctx.DrawTextLayout(
+            Vector2::new(pad_x, 0.0),
+            &layout,
+            &fg_brush,
+            D2D1_DRAW_TEXT_OPTIONS_NONE,
+        );
+        let end = self.ctx.EndDraw(None, None);
+        let _ = target;
+        end?;
+        Ok((tex_w, height))
+    }
 }

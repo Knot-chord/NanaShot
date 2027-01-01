@@ -532,6 +532,10 @@ struct RevealBorder {
 /// 窗口（选区 + 边框外扩 4px），窗口内用 Stretch=None 的 surface brush 1:1 采样
 /// 冻结帧。DWM 只需重合成小窗口的旧/新矩形（只落在落点屏适配器），不再让主窗口
 /// 的整块 6720×2160 表面在每次选区变化时被跨适配器重新合成。
+/// 尺寸标签纹理上限（物理像素；足够 200% 缩放下 "1920 × 1080 px" 胶囊）。
+const LABEL_TEX_W: u32 = 400;
+const LABEL_TEX_H: u32 = 80;
+
 struct RevealWindow {
     hwnd: HWND,
     #[allow(dead_code)]
@@ -541,6 +545,21 @@ struct RevealWindow {
     frame: SpriteVisual,
     frame_brush: CompositionSurfaceBrush,
     border: RevealBorder,
+    /// 原生尺寸标签（0.1.16）：小 BGRA8 composition swapchain + D2D/DirectWrite 胶囊
+    /// 文本。随亮框窗口移动；仅尺寸文本变化才重画（移动/仅悬停不重画）。不经过全
+    /// 并集 WebView2，因此拖拽中恢复实时 W×H 不会让 DWM 整窗重合成。
+    label_swap: IDXGISwapChain4,
+    /// D2D 渲染靶（BGRA8 纹理；D2D 画入后 CopyResource 到 label_swap 背缓冲再 Present）。
+    label_tex: ID3D11Texture2D,
+    #[allow(dead_code)]
+    label_surface: ICompositionSurface,
+    #[allow(dead_code)]
+    label_brush: CompositionSurfaceBrush,
+    label_sprite: SpriteVisual,
+    label_renderer: crate::hdr_chrome::TitleRenderer,
+    label_text: String,
+    label_w: f32,
+    label_h: f32,
     visible: bool,
 }
 
@@ -4593,6 +4612,57 @@ unsafe fn create_comp_swapchain(
     Ok(sc4)
 }
 
+/// 0.1.16：选区尺寸标签专用的小 BGRA8（sRGB）composition swapchain。
+unsafe fn create_label_swapchain(
+    device: &ID3D11Device,
+    w: u32,
+    h: u32,
+) -> Result<IDXGISwapChain4> {
+    let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+    let desc = DXGI_SWAP_CHAIN_DESC1 {
+        Width: w,
+        Height: h,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        Stereo: false.into(),
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        BufferCount: 2,
+        Scaling: DXGI_SCALING_STRETCH,
+        SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+        AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+        Flags: 0,
+    };
+    let unk: IUnknown = device.cast()?;
+    let sc1: IDXGISwapChain1 =
+        factory.CreateSwapChainForComposition(&unk, &desc, None::<&IDXGIOutput>)?;
+    let sc4: IDXGISwapChain4 = sc1.cast()?;
+    sc4.SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)?;
+    Ok(sc4)
+}
+
+/// 0.1.16：尺寸标签的 D2D 离屏靶（BGRA8，可作 D2D TARGET）。
+unsafe fn create_label_texture(
+    device: &ID3D11Device,
+    w: u32,
+    h: u32,
+) -> Result<ID3D11Texture2D> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let mut tex: Option<ID3D11Texture2D> = None;
+    device.CreateTexture2D(&desc, None, Some(&mut tex))?;
+    Ok(tex.unwrap())
+}
+
 /// 用生产 PS_PICK_CAP 把胶囊（圆角底/1px 描边/阴影 pad/芯片 raw）画进小 swapchain
 /// 并 Present（D34 P-2；状态链与 spike round2 `Gfx::draw_pick_cap` 相同：
 /// VP/FullWH = swapchain 尺寸、Origin=0）。小 swapchain 的 Present 不参与主帧节拍，
@@ -6380,6 +6450,7 @@ unsafe fn create_reveal_window(
     compositor: &Compositor,
     owner: HWND,
     blur_surface: &ICompositionSurface,
+    device: &ID3D11Device,
 ) -> Result<RevealWindow> {
     let hinst = GetModuleHandleW(None)?;
     REVEAL_CLASS_ONCE.call_once(|| {
@@ -6437,6 +6508,24 @@ unsafe fn create_reveal_window(
     for sp in border.edges.iter() {
         root.Children()?.InsertAtTop(sp)?;
     }
+    // 0.1.16：原生尺寸标签——小 BGRA8 sRGB swapchain，D2D/DirectWrite 胶囊文本。
+    let label_swap = create_label_swapchain(device, LABEL_TEX_W, LABEL_TEX_H)?;
+    let label_tex = create_label_texture(device, LABEL_TEX_W, LABEL_TEX_H)?;
+    let label_sc1: IDXGISwapChain1 = label_swap.cast()?;
+    let interop: ICompositorInterop = compositor.cast()?;
+    let label_surface = interop.CreateCompositionSurfaceForSwapChain(&label_sc1)?;
+    let label_brush = compositor.CreateSurfaceBrushWithSurface(&label_surface)?;
+    label_brush.SetStretch(CompositionStretch::None)?;
+    label_brush.SetHorizontalAlignmentRatio(0.0)?;
+    label_brush.SetVerticalAlignmentRatio(0.0)?;
+    label_brush.SetOffset(Vector2::new(0.0, 0.0))?;
+    let label_sprite = compositor.CreateSpriteVisual()?;
+    label_sprite.SetSize(Vector2::new(0.0, 0.0))?;
+    label_sprite.SetOffset(Vector3::new(0.0, 0.0, 0.0))?;
+    label_sprite.SetBrush(&label_brush)?;
+    label_sprite.SetIsVisible(false)?;
+    root.Children()?.InsertAtTop(&label_sprite)?;
+    let label_renderer = crate::hdr_chrome::TitleRenderer::new(device)?;
     Ok(RevealWindow {
         hwnd,
         target,
@@ -6444,6 +6533,15 @@ unsafe fn create_reveal_window(
         frame,
         frame_brush,
         border,
+        label_swap,
+        label_tex,
+        label_surface,
+        label_brush,
+        label_sprite,
+        label_renderer,
+        label_text: String::new(),
+        label_w: 0.0,
+        label_h: 0.0,
         visible: false,
     })
 }
@@ -7028,7 +7126,7 @@ unsafe fn build_context(
                                 let comp = wc.compositor.clone();
                                 let surf = wc.blur.as_ref().map(|b| b.surface.clone());
                                 if let Some(surf) = surf {
-                                    match create_reveal_window(&comp, hwnd, &surf) {
+                                    match create_reveal_window(&comp, hwnd, &surf, &device) {
                                         Ok(rw) => wc.reveal_window = Some(rw),
                                         Err(e) => crate::nlog_warn!(
                                             "[hdr-layer] ⚠ 选区亮框窗口创建失败（{e:?}）→ 矩形选区继续走 CSDim+PSMain（无 Clip 加速）"
@@ -9403,6 +9501,7 @@ unsafe fn apply_reveal_visuals(s: &mut LayerState) -> Result<()> {
     let hole = s.hole;
     let z = s.hint.map(|h| h.zone).unwrap_or(edge_hint::Zone::None);
     let (ox, oy) = s.ctx.union_origin;
+    let d3d_ctx = s.ctx.ctx.clone();
     let Some(wc) = s.ctx.winrt.as_mut() else {
         return Ok(());
     };
@@ -9428,10 +9527,116 @@ unsafe fn apply_reveal_visuals(s: &mut LayerState) -> Result<()> {
         return Ok(());
     }
     use crate::core::edge_hint::{Zone, BORDER_WIDTH_PX, HOVER_WIDTH_PX};
-    // 亮框窗口 = 选区 + 外围 margin：窗口内选区从 (margin, margin) 开始，整窗随选区
-    // 移动/缩放（独立 HWND，主窗口压暗底完全不动）。
     let margin = HOVER_WIDTH_PX;
     let mi = margin as i32;
+
+    // ---- 0.1.16：原生尺寸标签（小 BGRA8 surface，D2D/DirectWrite 胶囊）----
+    // 只在文本或所在屏缩放变化时重画；移动选区/仅悬停不重画。标签与亮框同属这个
+    // 小 top-level 窗口，拖拽期间主窗口与全并集 WebView2 都不变 → DWM 只重合成小窗。
+    let mons = crate::core::sys::monitors::enumerate();
+    let sx0 = ox + hl.x; // 选区原点（屏幕物理 px）
+    let sy0 = oy + hl.y;
+    let cx = sx0 + hl.width / 2;
+    let cy = sy0 + hl.height / 2;
+    let mon = mons
+        .iter()
+        .find(|m| {
+            cx >= m.rect.x
+                && cx < m.rect.x + m.rect.width
+                && cy >= m.rect.y
+                && cy < m.rect.y + m.rect.height
+        })
+        .or_else(|| {
+            mons.iter().find(|m| {
+                sx0 >= m.rect.x
+                    && sx0 < m.rect.x + m.rect.width
+                    && sy0 >= m.rect.y
+                    && sy0 < m.rect.y + m.rect.height
+            })
+        })
+        .or_else(|| mons.first());
+    let scale = mon.map(|m| m.scale).unwrap_or(1.0) as f32;
+    let text = format!("{} × {} px", hl.width, hl.height);
+    if rw.label_text != text || rw.label_h <= 0.0 {
+        let mut ok = false;
+        let mut err_note = String::new();
+        let surf_res: Result<IDXGISurface> = rw.label_tex.cast();
+        match surf_res {
+            Ok(surface) => match rw.label_renderer.render_label_bgra(
+                &surface,
+                &text,
+                scale as f64,
+                LABEL_TEX_W,
+                LABEL_TEX_H,
+            ) {
+                Ok((lw, lh)) => {
+                    rw.label_w = lw as f32;
+                    rw.label_h = lh as f32;
+                    rw.label_text = text.clone();
+                    let bb_res: Result<ID3D11Texture2D> = rw.label_swap.GetBuffer(0);
+                    match bb_res {
+                        Ok(bb) => {
+                            d3d_ctx.CopyResource(&bb, &rw.label_tex);
+                            let _ = rw.label_swap.Present(0, DXGI_PRESENT(0));
+                            ok = true;
+                        }
+                        Err(e) => err_note = format!("GetBuffer {e:?}"),
+                    }
+                }
+                Err(e) => err_note = format!("render {e:?}"),
+            },
+            Err(e) => err_note = format!("cast {e:?}"),
+        }
+        if !ok {
+            static LABEL_WARN: std::sync::Once = std::sync::Once::new();
+            LABEL_WARN.call_once(|| {
+                crate::nlog_warn!("[hdr-layer] 选区尺寸标签渲染失败（仅隐藏标签，不影响调整）: {err_note}");
+            });
+            rw.label_w = 0.0;
+            rw.label_h = 0.0;
+            rw.label_text = text;
+        }
+    }
+
+    // ---- 小窗口矩形 = 亮框（选区+4px 边环） ∪ 尺寸标签矩形 ----
+    let hole_rect = (
+        sx0 - mi,
+        sy0 - mi,
+        hl.width + 2 * mi,
+        hl.height + 2 * mi,
+    );
+    let (mut wx, mut wy) = (hole_rect.0, hole_rect.1);
+    let mut wx2 = hole_rect.0 + hole_rect.2;
+    let mut wy2 = hole_rect.1 + hole_rect.3;
+    let mut label_rect: Option<(i32, i32, i32, i32)> = None;
+    if rw.label_w > 0.0 && rw.label_h > 0.0 {
+        let lw = rw.label_w.ceil() as i32;
+        let lh = rw.label_h.ceil() as i32;
+        let (wa_x, wa_y, wa_w) = mon
+            .map(|m| (m.work_rect.x, m.work_rect.y, m.work_rect.width))
+            .unwrap_or((ox, oy, hl.width + 2 * mi));
+        let gap_above = (8.0 * scale).round() as i32; // 旧 DOM：28 − 19.5 ≈ 8.5 逻辑 px
+        let gap_below = (6.0 * scale).round() as i32;
+        let lx = if lw < wa_w {
+            sx0.clamp(wa_x, wa_x + wa_w - lw)
+        } else {
+            wa_x
+        };
+        let above_y = sy0 - lh - gap_above;
+        let ly = if above_y >= wa_y {
+            above_y
+        } else {
+            sy0 + gap_below
+        };
+        label_rect = Some((lx, ly, lw, lh));
+        wx = wx.min(lx);
+        wy = wy.min(ly);
+        wx2 = wx2.max(lx + lw);
+        wy2 = wy2.max(ly + lh);
+    }
+    let win_w = (wx2 - wx).max(1);
+    let win_h = (wy2 - wy).max(1);
+
     if !rw.visible {
         let _ = ShowWindow(rw.hwnd, SW_SHOWNOACTIVATE);
         rw.visible = true;
@@ -9439,17 +9644,26 @@ unsafe fn apply_reveal_visuals(s: &mut LayerState) -> Result<()> {
     SetWindowPos(
         rw.hwnd,
         None,
-        ox + hl.x - mi,
-        oy + hl.y - mi,
-        hl.width + 2 * mi,
-        hl.height + 2 * mi,
+        wx,
+        wy,
+        win_w,
+        win_h,
         SWP_NOZORDER | SWP_NOACTIVATE,
     )?;
+
+    // ---- 窗口局部坐标：选区在窗口内的位置随标签是否在上方/左右钳制而变化 ----
+    let hole_local_x = sx0 - wx;
+    let hole_local_y = sy0 - wy;
     // 冻结帧 1:1：小视觉只覆盖选区，brush 平移使冻结帧的选区原点对到视觉左上角。
     rw.frame.SetIsVisible(true)?;
-    rw.frame.SetOffset(Vector3::new(margin, margin, 0.0))?;
+    rw.frame.SetOffset(Vector3::new(
+        hole_local_x as f32,
+        hole_local_y as f32,
+        0.0,
+    ))?;
     rw.frame.SetSize(Vector2::new(ww, hh))?;
     rw.frame_brush.SetOffset(Vector2::new(-x, -y))?;
+
     let hover = [
         matches!(z, Zone::Top | Zone::TopLeft | Zone::TopRight),
         matches!(z, Zone::Bottom | Zone::BottomLeft | Zone::BottomRight),
@@ -9465,14 +9679,35 @@ unsafe fn apply_reveal_visuals(s: &mut LayerState) -> Result<()> {
             BORDER_WIDTH_PX
         }
     });
-    // 窗口内选区左上角 = (margin, margin)；[上, 下, 左, 右] 环在选区外侧。
-    // 虚线相位：PSMain 水平边取 px-bb.x、垂直边取 py-bb.y；窗口原点 = 选区原点 - margin，
-    // 渐变起点已偏移 margin（见 create_reveal_border），扩出去的角区不改变虚线相位。
+    // [上, 下, 左, 右] 环在选区外侧；窗口局部原点 = 窗口矩形左上。
+    // 虚线相位：PSMain 水平边取 px-bb.x、垂直边取 py-bb.y；亮框可视化始终比选区
+    // 外扩 margin（窗口局部 x = hole_local_x - margin 对应屏幕 sx0 - margin），
+    // 渐变起点已偏移 margin，所以标签把窗口撑大也不改变虚线相位。
     let geo = [
-        (0.0, margin - th[0], ww + 2.0 * margin, th[0]),
-        (0.0, margin + hh, ww + 2.0 * margin, th[1]),
-        (margin - th[2], 0.0, th[2], hh + 2.0 * margin),
-        (ww + margin, 0.0, th[3], hh + 2.0 * margin),
+        (
+            (hole_local_x - mi) as f32,
+            (hole_local_y as f32) - th[0],
+            ww + 2.0 * margin,
+            th[0],
+        ),
+        (
+            (hole_local_x - mi) as f32,
+            (hole_local_y as f32) + hh,
+            ww + 2.0 * margin,
+            th[1],
+        ),
+        (
+            (hole_local_x as f32) - th[2],
+            (hole_local_y - mi) as f32,
+            th[2],
+            hh + 2.0 * margin,
+        ),
+        (
+            (hole_local_x as f32) + ww,
+            (hole_local_y - mi) as f32,
+            th[3],
+            hh + 2.0 * margin,
+        ),
     ];
     let rb = &mut rw.border;
     for (sp, (ex, ey, ew, eh)) in rb.edges.iter().zip(geo.iter()) {
@@ -9496,6 +9731,19 @@ unsafe fn apply_reveal_visuals(s: &mut LayerState) -> Result<()> {
             stops.GetAt(0)?.SetColor(col)?;
             stops.GetAt(1)?.SetColor(col)?;
             rb.hover[i] = hv;
+        }
+    }
+    // ---- 原生尺寸标签 sprite（停留在窗口局部坐标，随窗口移动）----
+    match label_rect {
+        Some((lx, ly, lw, lh)) => {
+            rw.label_sprite.SetIsVisible(true)?;
+            rw.label_sprite
+                .SetOffset(Vector3::new((lx - wx) as f32, (ly - wy) as f32, 0.0))?;
+            rw.label_sprite
+                .SetSize(Vector2::new(lw as f32, lh as f32))?;
+        }
+        None => {
+            rw.label_sprite.SetIsVisible(false)?;
         }
     }
     Ok(())
@@ -9543,6 +9791,7 @@ unsafe fn exit_reveal_selection(s: &mut LayerState) -> Result<()> {
                 rw.visible = false;
             }
             rw.frame.SetIsVisible(false)?;
+            rw.label_sprite.SetIsVisible(false)?;
             for sp in rw.border.edges.iter() {
                 sp.SetIsVisible(false)?;
             }

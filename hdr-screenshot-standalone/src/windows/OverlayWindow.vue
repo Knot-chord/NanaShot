@@ -1724,12 +1724,11 @@ if (import.meta.env.DEV) {
          （S2 遮罩距离场 → 1px 实线主色绿），前端不再保留任何形状框 DOM/SVG。 -->
     <!-- 尺寸标签：物理像素（三个形状共用；自由形状无边框 div，独立渲染）；
          left 视口钳制（任意形状贴屏幕右缘时标签不再出屏，同工具条根因） -->
-    <!-- 0.1.14：拖拽/缩放中不更新 DOM 标签——它是全并集 WebView2 窗口里唯一每帧变化的
-         节点，每次 pointermove 都会让 WebView2 提交整窗新帧，DWM 随之把 6720×2160 的
-         WebView 窗口在 AMD/Intel 两块卡上整窗重新合成（实测 AMD 3D 44%）。原生 HDR 层的
-         选区亮框已移到独立小窗口；尺寸标签拖拽中隐藏，松开后与工具条一起显示。 -->
+    <!-- 0.1.16：矩形选区的尺寸标签改由原生亮框窗口内的 D2D/DirectWrite 胶囊承担
+         （拖拽中实时更新且不触碰全并集 WebView2）。DOM 标签只服务椭圆/自由形（仍走
+         CSDim+PSMain 路径），在拖拽中保持实时更新以保留取整读数。 -->
     <div
-      v-if="sel.active && dragState === 'none' && !confirmed"
+      v-if="sel.active && sel.shape !== 'rect' && !confirmed"
       class="size-label"
       :style="sizeLabelStyle"
     >

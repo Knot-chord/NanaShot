@@ -4,6 +4,39 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.16 — 恢复拖拽中的实时尺寸标签（原生 D2D 小窗口）+ 实机交互验收脚本（2027-01-02）
+
+> **状态**：已发布 GitHub Release `v0.1.16`（安装包未代码签名）。包含 0.1.15 的全部改动。
+
+### 背景
+
+- 0.1.14 为消除 DWM 整窗重合成，在拖拽/缩放期间隐藏了 DOM 尺寸标签，丢失了手动拖动时“看数取整”的意义（用户明确不接受）。本版把它**原生化**并随亮框小窗口走：矩形选区拖拽中实时显示 `W × H px`，同时仍不触碰全并集 WebView2 / 主窗口，DWM 整窗重合成不回来。
+- 另：椭圆/自由形仍走 CSDim+PSMain 旧路径（功能正确但拖拽更重，且继续用 DOM 标签）——这是实现覆盖缺口，不是产品上有意的形状区别；本版先统一了交互命中（0.1.15）与尺寸读数，亮框快路径统一列为下一步（见限制 14）。
+
+### 改动
+
+- **原生尺寸标签（矩形，随亮框窗口）**：
+  - `RevealWindow` 增加小 BGRA8 sRGB composition surface（上限 400×80 物理 px）与 `TitleRenderer::render_label_bgra`（D2D1 + DirectWrite）：按旧 DOM `.size-label` 同款胶囊（12px 微软雅黑 / 左右 8 上下 2 逻辑 px / 圆角 4 / 前景 #f2f8ee / 底 rgba(38,52,38,.78)，按所在屏 scale 缩放）。
+  - D2D 靶为同尺寸 BGRA8 D3D 纹理，**必须含 `D3D11_BIND_SHADER_RESOURCE`**（只有 RENDER_TARGET 时 `CreateBitmapFromDxgiSurface` 返回 E_INVALIDARG——实测踩坑并已由守卫/注释固化）；D2D 画完 `CopyResource` 到标签 composition swapchain 背缓冲再 `Present(0)`。
+  - 只在文本（尺寸数值）或所在屏缩放变化时重画；移动选区/仅悬停不重画。标签与亮框同属一个独立小 top-level 窗口（窗口矩形 = 选区+4px 边环 ∪ 标签矩形），按所在屏 `work_rect/scale` 定位（优先选区上方 8·k，放不下放到下方 6·k，左右钳制到工作区）。
+  - `exit_reveal_selection` 隐藏标签；D2D 渲染失败只隐藏标签并 WARN 一次（不回退全并集 DOM，避免又把整窗拖慢）。
+- **前端**：`.size-label` 现在仅椭圆/自由形显示（`sel.shape !== 'rect'`），且拖拽中保持实时；矩形由原生标签接管（DOM 标签不再渲染矩形）。
+- **新增可重复实机交互验收脚本** `scripts/verify-selection-edit.ps1`：真实鼠标（合成）画 600×360 矩形 → 选区内拖动 (+120,+80) → 右边缘缩放 (+120,0) → Esc；断言亮框窗口矩形随动、日志仅 1 次 `[gesture] begin SelectHole`、出现 `[hint] zone=Inside/Right` 且 S3 采样 > 0、无 ERROR、Esc 后原生层消失；try/finally 必 Esc + 释放鼠标。默认不纳入 verify-all（需要真实桌面/合成器）。
+- 回归守卫第 64 条（共 **74 条**）：原生标签函数/窗口字段/仅非矩形 DOM 标签。
+
+### 验证
+
+- debug 实机（Intel Arc 140T + 外接 AMD 4K；真实鼠标）：画 700×500 选区 → 亮框窗口 `(-2204,545) 708x559`（顶部原生标签条 51 物理 px = 39 高 + 16 间距 + 余量）→ 选区内拖动 (+200,+100) → `(-2004,645) 708x559` → 右边缘 +200 → `(-2204,545) 908x559`；`[hint] zone=Inside` / `Right`；S3 采样 > 0；主层 `Present=0`、无 D3D 重绘、无 ERROR。
+- `verify-all.ps1`（0.1.16）：全过——vue-tsc / screen-ui / check-motion / check-known-defects **74** / clippy `-D warnings` / cargo test **296 passed / 26 ignored** / GPU smoke **26 passed** / build。
+- `verify-selection-edit.ps1`（安装版 0.1.16 实机）：9 项全过——画选区 → 选区内拖动 (+120,+80) → 右边缘缩放 (+120) → Esc；亮框窗口矩形随动、仅 1 次 `SelectHole`、`[hint] zone=Inside/Right` 且 S3 采样 > 0、无 ERROR。
+- release 构建：`release-build.ps1` 成功（NSIS 安装包 + 便携 zip，`custom-protocol` 指纹校验通过）。
+  - `NanaShot-Setup-0.1.16-x64.exe`（17,521,075 B）SHA256 `d9da9bf6f34a0ebf1a351a3db69f6a828a3ad762a87b9e69f9ad1f26c2244ed0`
+  - 便携主 exe（28,093,952 B）SHA256 `cc83b6c533d4b06d59b9820109ed2d3c2c9df504550a3dd2e8538113ae559e4b`
+  - `NanaShot-0.1.16-windows-x64-portable.zip`（SHA256 见 GitHub Release 资产与 `发布产物/编译产物`）
+- release 安装版：silent 安装 0.1.16 成功，`%LOCALAPPDATA%\NanaShot\NanaShot.exe` 版本 0.1.16；随后在该安装版上实机运行 `verify-selection-edit.ps1` 全过；设置文件未被安装器改动。
+
+---
+
 ## 0.1.15 — 修复选区无法二次调整：Clip 快路径停掉了 S3 命中轮询（2026-01-02）
 
 > **状态**：已发布 GitHub Release `v0.1.15`（安装包未代码签名）。包含 0.1.14 的全部改动。
