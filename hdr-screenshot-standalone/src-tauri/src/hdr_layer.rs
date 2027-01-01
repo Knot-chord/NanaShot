@@ -94,9 +94,9 @@ use windows::System::DispatcherQueueController;
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
-    Compositor, CompositionBrush, CompositionColorBrush, CompositionEasingFunction,
-    CompositionGradientExtendMode, CompositionLinearGradientBrush, CompositionMappingMode,
-    CompositionEllipseGeometry, CompositionPath, CompositionPathGeometry,
+    Compositor, CompositionBrush, CompositionClip, CompositionColorBrush, CompositionEasingFunction,
+    CompositionGeometricClip, CompositionGradientExtendMode, CompositionLinearGradientBrush,
+    CompositionMappingMode, CompositionEllipseGeometry, CompositionPath, CompositionPathGeometry,
     CompositionRoundedRectangleGeometry, CompositionSpriteShape, CompositionStretch,
     CompositionStrokeCap, CompositionStrokeLineJoin, CompositionSurfaceBrush, ContainerVisual,
     ICompositionSurface, ShapeVisual, SpriteVisual,
@@ -536,6 +536,19 @@ struct RevealBorder {
 const LABEL_TEX_W: u32 = 400;
 const LABEL_TEX_H: u32 = 80;
 
+/// 0.1.17：亮框内椭圆/自由形的轮廓签名（决定何时重建 WinRT 几何）。
+/// 矩形不使用（沿用四条渐变虚线边）。`poly` 为相对选区 bbox 的局部点列（free 模式）。
+#[derive(Clone, PartialEq)]
+struct RevealShapeSig {
+    mode: u8,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    hover: bool,
+    poly: Vec<[f32; 2]>,
+}
+
 struct RevealWindow {
     hwnd: HWND,
     #[allow(dead_code)]
@@ -560,6 +573,24 @@ struct RevealWindow {
     label_text: String,
     label_w: f32,
     label_h: f32,
+    /// 0.1.17：椭圆/自由形的亮框几何。frame 挂 `shape_clip`（几何裁剪，只显示形状内的
+    /// 冻结帧）；轮廓由独立 `shape_visual` 描边（虚线按弧长、线宽 3/4px、外扩 th/2）。
+    /// 与矩形共用同一小窗口/标签/冻结帧，不再走 CSDim+PSMain。
+    shape_clip: CompositionGeometricClip,
+    clip_ellipse: CompositionEllipseGeometry,
+    clip_path: CompositionPathGeometry,
+    /// 当前挂在 frame 上的裁剪几何：0 无 / 1 ellipse / 2 path
+    clip_kind: u8,
+    shape_visual: ShapeVisual,
+    shape_stroke: CompositionSpriteShape,
+    shape_ellipse: CompositionEllipseGeometry,
+    shape_path: CompositionPathGeometry,
+    /// 路径源保活（裁剪用原始多边形；轮廓用外扩多边形）。
+    clip_path_keep: Option<(CompositionPath, IGeometrySource2D)>,
+    shape_path_keep: Option<(CompositionPath, IGeometrySource2D)>,
+    shape_factory: ID2D1Factory,
+    shape_color: CompositionColorBrush,
+    shape_sig: Option<RevealShapeSig>,
     visible: bool,
 }
 
@@ -3010,9 +3041,23 @@ unsafe fn run_layer(
           .map(|s| s.ctx.winrt.is_some())
           .unwrap_or(false)
   });
+  // 0.1.17：原生亮框（含原生实时尺寸标签）是否可用——true 时前端不再渲染 DOM 尺寸标签
+  // （否则拖拽期每帧更新全并集 WebView2，DWM 整窗重合成会回来）；false 时保留 DOM 标签兜底。
+  let reveal_on = STATE.with(|c| {
+      c.borrow()
+          .as_ref()
+          .map(|s| {
+              s.ctx
+                  .winrt
+                  .as_ref()
+                  .map(|w| w.split && w.blur.is_some() && w.reveal_window.is_some())
+                  .unwrap_or(false)
+          })
+          .unwrap_or(false)
+  });
   let _ = app.emit(
       "hdr-layer-ready",
-      serde_json::json!({ "clip": clip_on }),
+      serde_json::json!({ "clip": clip_on, "reveal": reveal_on }),
   );
     crate::startup::readiness::set_hdr(true);
     nlog_key!("[hdr-layer] ready：scRGB 上传完成并显示，已通知前端（统一显示管线就绪）");
@@ -6508,6 +6553,36 @@ unsafe fn create_reveal_window(
     for sp in border.edges.iter() {
         root.Children()?.InsertAtTop(sp)?;
     }
+    // 0.1.17：椭圆/自由形的亮框——几何裁剪 + 轮廓虚线（矩形走上面的四条渐变边）。
+    let shape_factory: ID2D1Factory =
+        D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+    let shape_color = compositor.CreateColorBrushWithColor(srgb)?;
+    let shape_clip = compositor.CreateGeometricClip()?;
+    let clip_ellipse = compositor.CreateEllipseGeometry()?;
+    let clip_path = compositor.CreatePathGeometry()?;
+    let shape_ellipse = compositor.CreateEllipseGeometry()?;
+    let shape_path = compositor.CreatePathGeometry()?;
+    let shape_stroke = compositor.CreateSpriteShape()?;
+    shape_stroke.SetStrokeBrush(&shape_color)?;
+    shape_stroke.SetStrokeThickness(edge_hint::BORDER_WIDTH_PX)?;
+    shape_stroke.SetStrokeLineJoin(CompositionStrokeLineJoin::Round)?;
+    shape_stroke.SetStrokeStartCap(CompositionStrokeCap::Flat)?;
+    shape_stroke.SetStrokeEndCap(CompositionStrokeCap::Flat)?;
+    shape_stroke.SetStrokeDashCap(CompositionStrokeCap::Flat)?;
+    shape_stroke.SetStrokeMiterLimit(4.0)?;
+    shape_stroke.SetIsStrokeNonScaling(true)?;
+    // StrokeDashArray 数值单位 = 线宽倍数：按当前线宽换算，保证实际虚线段长恒为 px。
+    let dashes = shape_stroke.StrokeDashArray()?;
+    dashes.Append(edge_hint::DASH_ON_PX / edge_hint::BORDER_WIDTH_PX)?;
+    dashes.Append(
+        (edge_hint::DASH_PERIOD_PX - edge_hint::DASH_ON_PX) / edge_hint::BORDER_WIDTH_PX,
+    )?;
+    let shape_visual = compositor.CreateShapeVisual()?;
+    shape_visual.SetSize(Vector2::new(0.0, 0.0))?;
+    shape_visual.SetOffset(Vector3::new(0.0, 0.0, 0.0))?;
+    shape_visual.Shapes()?.Append(&shape_stroke)?;
+    shape_visual.SetIsVisible(false)?;
+    root.Children()?.InsertAtTop(&shape_visual)?;
     // 0.1.16：原生尺寸标签——小 BGRA8 sRGB swapchain，D2D/DirectWrite 胶囊文本。
     let label_swap = create_label_swapchain(device, LABEL_TEX_W, LABEL_TEX_H)?;
     let label_tex = create_label_texture(device, LABEL_TEX_W, LABEL_TEX_H)?;
@@ -6542,6 +6617,19 @@ unsafe fn create_reveal_window(
         label_text: String::new(),
         label_w: 0.0,
         label_h: 0.0,
+        shape_clip,
+        clip_ellipse,
+        clip_path,
+        clip_kind: 0,
+        shape_visual,
+        shape_stroke,
+        shape_ellipse,
+        shape_path,
+        clip_path_keep: None,
+        shape_path_keep: None,
+        shape_factory,
+        shape_color,
+        shape_sig: None,
         visible: false,
     })
 }
@@ -9476,11 +9564,16 @@ fn finalize_compositor_place_animation(
 /// 只有选区旧/新位置（不再整窗跨适配器重合成）。
 /// 边界变化一律只在合成器属性层提交，退出后沿用原 CSDim+PSMain 路径重绘一次。
 fn selection_clip_eligible(s: &LayerState) -> bool {
+    let Some(sel) = s.sel_hole.as_ref() else {
+        return false;
+    };
     s.overlay_visible
         && matches!(s.stage, Stage::Awake)
-        && s.sel_hole.is_some()
         && s.hole.is_some()
-        && s.hole_mode == 0
+        // 0.1.17：三种选区形状（矩形/椭圆/自由形）统一走独立亮框快路径；自由形需有效点列。
+        // region 只由 hover 产生、不会是选区（sel 源优先于 hover 源），这里再按形状白名单挡一层。
+        && sel.mode <= crate::core::mask::SHAPE_FREE
+        && (sel.mode != crate::core::mask::SHAPE_FREE || sel.poly.len() >= 3)
         // 只接管“纯选区编辑态”：成品图/过渡动画/压暗渐入/窗口 hover 过渡
         // 任一在场都继续走 PSMain（否则静态内容会冻住这些动画的中间值）。
         && s.result.is_none()
@@ -9709,29 +9802,131 @@ unsafe fn apply_reveal_visuals(s: &mut LayerState) -> Result<()> {
             hh + 2.0 * margin,
         ),
     ];
-    let rb = &mut rw.border;
-    for (sp, (ex, ey, ew, eh)) in rb.edges.iter().zip(geo.iter()) {
-        sp.SetIsVisible(true)?;
-        sp.SetOffset(Vector3::new(*ex, *ey, 0.0))?;
-        sp.SetSize(Vector2::new(*ew, *eh))?;
-    }
-    // 悬停提亮：PSMain 对命中区 `bc × 1.25`（线性域）。改实段两处 stop 的颜色；
-    // 只在该边 hover 状态翻转时提交一次（非逐帧）。
-    for (i, &hv) in hover.iter().enumerate() {
-        if rb.hover[i] != hv {
-            let k = if hv { 1.25 } else { 1.0 };
+    // 0.1.17：形状分派——矩形用四条渐变虚线边；椭圆/自由形用几何裁剪 + 轮廓虚线。
+    // 三种形状共用同一个小亮框窗口、同一冻结帧源与原生尺寸标签；不再按形状分呈现路径。
+    let sel_mode = s.sel_hole.as_ref().map(|h| h.mode).unwrap_or(0);
+    let sel_poly = s.sel_hole.as_ref().map(|h| h.poly.clone()).unwrap_or_default();
+    if sel_mode == 0 {
+        // 矩形：清掉可能残留的形状裁剪，显示四条渐变虚线边。
+        if rw.clip_kind != 0 {
+            rw.frame.SetClip(None::<&CompositionClip>)?;
+            rw.clip_kind = 0;
+        }
+        rw.shape_visual.SetIsVisible(false)?;
+        rw.shape_sig = None;
+        let rb = &mut rw.border;
+        for (sp, (ex, ey, ew, eh)) in rb.edges.iter().zip(geo.iter()) {
+            sp.SetIsVisible(true)?;
+            sp.SetOffset(Vector3::new(*ex, *ey, 0.0))?;
+            sp.SetSize(Vector2::new(*ew, *eh))?;
+        }
+        // 悬停提亮：PSMain 对命中区 `bc × 1.25`（线性域）。改实段两处 stop 的颜色；
+        // 只在该边 hover 状态翻转时提交一次（非逐帧）。
+        for (i, &hv) in hover.iter().enumerate() {
+            if rb.hover[i] != hv {
+                let k = if hv { 1.25 } else { 1.0 };
+                let c = edge_hint::BORDER_COLOR_LINEAR;
+                let col = Color {
+                    A: 255,
+                    R: linear_to_srgb_u8(c[0] * k),
+                    G: linear_to_srgb_u8(c[1] * k),
+                    B: linear_to_srgb_u8(c[2] * k),
+                };
+                let stops = rb.brushes[i].ColorStops()?;
+                stops.GetAt(0)?.SetColor(col)?;
+                stops.GetAt(1)?.SetColor(col)?;
+                rb.hover[i] = hv;
+            }
+        }
+    } else {
+        // 椭圆 / 自由形：隐藏矩形边，frame 按形状裁剪（只显示形状内的原始亮帧），
+        // 轮廓由 ShapeVisual 沿几何边界描虚线。轮廓几何在选区 bbox 局部坐标中建立，
+        // 移动时只需改 shape_stroke 的 Offset（与 frame 同一局部原点）。
+        for sp in rw.border.edges.iter() {
+            sp.SetIsVisible(false)?;
+        }
+        // 只有边/角命中区才高亮（Inside/Outside 只是光标态，不应让轮廓常亮加粗）。
+        let hover_any = !matches!(z, Zone::None | Zone::Inside | Zone::Outside);
+        let sth = if hover_any {
+            HOVER_WIDTH_PX
+        } else {
+            BORDER_WIDTH_PX
+        };
+        // free 点列（并集坐标）→ 选区 bbox 局部坐标；椭圆忽略点列。
+        let local_poly: Vec<[f32; 2]> = if sel_mode == crate::core::mask::SHAPE_FREE {
+            sel_poly
+                .iter()
+                .map(|p| [p[0] - hl.x as f32, p[1] - hl.y as f32])
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let sig = RevealShapeSig {
+            mode: sel_mode,
+            x: hl.x,
+            y: hl.y,
+            w: hl.width,
+            h: hl.height,
+            hover: hover_any,
+            poly: local_poly.clone(),
+        };
+        if rw.shape_sig.as_ref() != Some(&sig) {
+            // 仅几何/形状/hover 变化才重建（纯移动只改下面两处 Offset）。
+            let k = if hover_any { 1.25 } else { 1.0 };
             let c = edge_hint::BORDER_COLOR_LINEAR;
-            let col = Color {
+            rw.shape_color.SetColor(Color {
                 A: 255,
                 R: linear_to_srgb_u8(c[0] * k),
                 G: linear_to_srgb_u8(c[1] * k),
                 B: linear_to_srgb_u8(c[2] * k),
-            };
-            let stops = rb.brushes[i].ColorStops()?;
-            stops.GetAt(0)?.SetColor(col)?;
-            stops.GetAt(1)?.SetColor(col)?;
-            rb.hover[i] = hv;
+            })?;
+            rw.shape_stroke.SetStrokeThickness(sth)?;
+            let dashes = rw.shape_stroke.StrokeDashArray()?;
+            dashes.Clear()?;
+            dashes.Append(edge_hint::DASH_ON_PX / sth)?;
+            dashes.Append(
+                (edge_hint::DASH_PERIOD_PX - edge_hint::DASH_ON_PX) / sth,
+            )?;
+            if sel_mode == crate::core::mask::SHAPE_ELLIPSE {
+                let center = Vector2::new(ww * 0.5, hh * 0.5);
+                rw.clip_ellipse.SetCenter(center)?;
+                rw.clip_ellipse.SetRadius(Vector2::new(ww * 0.5, hh * 0.5))?;
+                // 轮廓中心同椭圆；半径 + th/2 → 描边（宽 th）内侧贴住选区边界、向外扩。
+                rw.shape_ellipse.SetCenter(center)?;
+                rw.shape_ellipse
+                    .SetRadius(Vector2::new(ww * 0.5 + sth * 0.5, hh * 0.5 + sth * 0.5))?;
+                rw.shape_stroke.SetGeometry(&rw.shape_ellipse)?;
+                if rw.clip_kind != 1 {
+                    rw.shape_clip.SetGeometry(&rw.clip_ellipse)?;
+                    rw.frame.SetClip(&rw.shape_clip)?;
+                    rw.clip_kind = 1;
+                }
+            } else {
+                let (raw, raw_src) = make_composition_path(&rw.shape_factory, &local_poly)?;
+                rw.clip_path.SetPath(&raw)?;
+                rw.clip_path_keep = Some((raw, raw_src));
+                // 轮廓 = 外扩 th/2 的多边形（与椭圆同一“内贴边界、向外扩”口径）。
+                let mut off = offset_closed_polygon(&local_poly, sth * 0.5);
+                if off.len() < 3 {
+                    off = local_poly.clone();
+                }
+                let (outline, outline_src) = make_composition_path(&rw.shape_factory, &off)?;
+                rw.shape_path.SetPath(&outline)?;
+                rw.shape_path_keep = Some((outline, outline_src));
+                rw.shape_stroke.SetGeometry(&rw.shape_path)?;
+                if rw.clip_kind != 2 {
+                    rw.shape_clip.SetGeometry(&rw.clip_path)?;
+                    rw.frame.SetClip(&rw.shape_clip)?;
+                    rw.clip_kind = 2;
+                }
+            }
+            rw.shape_sig = Some(sig);
         }
+        rw.shape_stroke
+            .SetOffset(Vector2::new(hole_local_x as f32, hole_local_y as f32))?;
+        rw.shape_visual.SetOffset(Vector3::new(0.0, 0.0, 0.0))?;
+        rw.shape_visual.SetSize(Vector2::new(win_w as f32, win_h as f32))?;
+        rw.shape_visual.SetIsVisible(true)?;
     }
     // ---- 原生尺寸标签 sprite（停留在窗口局部坐标，随窗口移动）----
     match label_rect {
@@ -9777,7 +9972,7 @@ impl LayerState {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             crate::nlog!(
-                "[hdr-layer] ★ 矩形选区走独立亮框窗口：主窗口压暗底静态 Present 一次，拖动只移动/缩放选区大小的独立窗口（零 D3D 重绘、零 Present；DWM 只重合成小窗口新旧位置，主窗口与另一块屏不再被重合成）"
+                "[hdr-layer] ★ 选区（矩形/椭圆/自由形）走独立亮框窗口：主窗口压暗底静态 Present 一次，拖动只移动/缩放选区大小的独立窗口（零 D3D 重绘、零 Present；DWM 只重合成小窗口新旧位置，主窗口与另一块屏不再被重合成）"
             );
         });
     }
@@ -9792,6 +9987,8 @@ unsafe fn exit_reveal_selection(s: &mut LayerState) -> Result<()> {
             }
             rw.frame.SetIsVisible(false)?;
             rw.label_sprite.SetIsVisible(false)?;
+            rw.shape_visual.SetIsVisible(false)?;
+            rw.shape_sig = None;
             for sp in rw.border.edges.iter() {
                 sp.SetIsVisible(false)?;
             }

@@ -169,7 +169,7 @@ const {
  * 的 anchorScreenUi 提供（resolveAnchorMon 落点屏 → 屏 rect/work/scale）。 */
 const anchorUi = computed(() => anchorScreenUi());
 
-const { hdrExpected, hdrLayerReady, hdrPlaceActive, hdrDoneGeom, evaluateHdr, startHdrReadyWait, clearHdrReadyWait } =
+const { hdrExpected, hdrLayerReady, hdrRevealAvailable, hdrPlaceActive, hdrDoneGeom, evaluateHdr, startHdrReadyWait, clearHdrReadyWait } =
   useHdrProbe({ showToast });
 
 /** AnnotateCanvas 每帧下发预览真相源 shown + 选中/悬停 id → 转后端 compose 渲染
@@ -1461,6 +1461,7 @@ onMounted(async () => {
     // 前被残留 true 误隐；HDR 放置路径状态复位（新会话重新判定）
     hdrExpected.value = false;
     hdrLayerReady.value = false;
+    hdrRevealAvailable.value = false;
     clearHdrReadyWait();
     hdrPlaceActive.value = false;
     // 1.4 可见性矩阵复位（新会话确认时按内容来源×显示环境重新算定）
@@ -1724,11 +1725,11 @@ if (import.meta.env.DEV) {
          （S2 遮罩距离场 → 1px 实线主色绿），前端不再保留任何形状框 DOM/SVG。 -->
     <!-- 尺寸标签：物理像素（三个形状共用；自由形状无边框 div，独立渲染）；
          left 视口钳制（任意形状贴屏幕右缘时标签不再出屏，同工具条根因） -->
-    <!-- 0.1.16：矩形选区的尺寸标签改由原生亮框窗口内的 D2D/DirectWrite 胶囊承担
-         （拖拽中实时更新且不触碰全并集 WebView2）。DOM 标签只服务椭圆/自由形（仍走
-         CSDim+PSMain 路径），在拖拽中保持实时更新以保留取整读数。 -->
+    <!-- 0.1.17：矩形/椭圆/自由形的尺寸标签全部由原生亮框窗口内的 D2D/DirectWrite
+         胶囊承担（拖拽中实时更新且不触碰全并集 WebView2）。仅当原生亮框不可用
+         （WinRT/亮框创建失败的回退路径）时才渲染 DOM 标签兜底。 -->
     <div
-      v-if="sel.active && sel.shape !== 'rect' && !confirmed"
+      v-if="!hdrRevealAvailable && sel.active && !confirmed"
       class="size-label"
       :style="sizeLabelStyle"
     >

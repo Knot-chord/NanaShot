@@ -820,15 +820,15 @@ Assert-True "HDR 原生层绑定落点屏所属适配器（修混合 GPU/eGPU �
    $hdrRaw.Contains('log_hdr_adapter(&v.0') -and
    $libRaw.Contains('Some(landing_mon)'))
 
-# 62) 矩形选区 Awake 的零整窗重合成呈现（2026-12-31 根治拖拽卡顿；0.1.14 修补 0.1.13 的
+# 62) 选区 Awake 的零整窗重合成呈现（2026-12-31 根治拖拽卡顿；0.1.14 修补 0.1.13 的
 #     整窗 InsetClip 与前端 DOM 尺寸标签仍致 DWM 整窗跨适配器重合成）：
 #     HDR 主窗口压暗底静态 Present 一次；选区亮框是独立小 top-level 窗口（自有 WinRT
 #     DesktopWindowTarget，Stretch=None 的 surface brush 采样冻结帧，1:1），只移动/缩放
 #     该小窗口（零 D3D 重绘、零 Present、DWM 脏区 = 小窗口新旧位置）。
-#     前端全并集 WebView2 中拖拽期不更新矩形尺寸标签（否则每帧整窗重合成）；0.1.16 起
-#     矩形的实时尺寸标签改由亮框小窗口内的原生 D2D 胶囊承担（DOM 标签只服务椭圆/自由形）。
-#     仅 Awake + 矩形 + 无窗口 hover/动画/成品图 + WinRT 分层可用；不要求后端 gesture。
-Assert-True "Awake 矩形选区独立亮框窗口 + 拖拽期不重绘全并集 WebView（零整窗重合成）" `
+#     0.1.16 起实时尺寸标签由亮框小窗口内的原生 D2D 胶囊承担；0.1.17 起矩形/椭圆/自由形
+#     全部走同一亮框窗口（DOM 标签只在原生亮框不可用时兜底，拖拽期不更新全并集 WebView2）。
+#     仅 Awake + 无窗口 hover/动画/成品图 + WinRT 分层可用；不要求后端 gesture。
+Assert-True "Awake 选区独立亮框窗口 + 拖拽期不重绘全并集 WebView（零整窗重合成）" `
   ($hdrRaw.Contains('struct RevealWindow') -and
    $hdrRaw.Contains('unsafe fn create_reveal_window(') -and
    $hdrRaw.Contains('CreateDesktopWindowTarget(hwnd, false)') -and
@@ -837,8 +837,8 @@ Assert-True "Awake 矩形选区独立亮框窗口 + 拖拽期不重绘全并集 
    $hdrRaw.Contains('CompositionLinearGradientBrush') -and
    $hdrRaw.Contains('CompositionGradientExtendMode::Wrap') -and
    $hdrRaw.Contains('fn selection_clip_eligible(s: &LayerState) -> bool') -and
-   $hdrRaw.Contains('&& s.sel_hole.is_some()') -and
-   $hdrRaw.Contains('&& s.hole_mode == 0') -and
+   $hdrRaw.Contains('let Some(sel) = s.sel_hole.as_ref() else {') -and
+   -not $hdrRaw.Contains('&& s.hole_mode == 0') -and
    -not $hdrRaw.Contains('&& s.gesture.is_some()') -and
    $hdrRaw.Contains('unsafe fn apply_reveal_visuals(s: &mut LayerState) -> Result<()>') -and
    $hdrRaw.Contains('unsafe fn enter_reveal_selection(s: &mut LayerState) -> Result<()>') -and
@@ -848,11 +848,11 @@ Assert-True "Awake 矩形选区独立亮框窗口 + 拖拽期不重绘全并集 
    -not $hdrRaw.Contains('CreateInsetClipWithInsets') -and
    -not $hdrRaw.Contains('b.sprite.SetClip') -and
    $hdrRaw.Contains('draw_bg_layer(s, &blur_sc, false, true, true)') -and
-   $hdrRaw.Contains('矩形选区走独立亮框窗口') -and
+   $hdrRaw.Contains('选区（矩形/椭圆/自由形）走独立亮框窗口') -and
    $hdrRaw.Contains('退出 Clip 模式后必须立刻重绘一次精确的 CSDim+PSMain 路径') -and
    $hdrRaw.Contains('render_label_bgra') -and
    $hdrRaw.Contains('CopyResource(&bb, &rw.label_tex)') -and
-   (Get-Content -Raw -Encoding UTF8 $overlay).Contains('v-if="sel.active && sel.shape !== ''rect'' && !confirmed"'))
+   (Get-Content -Raw -Encoding UTF8 $overlay).Contains('v-if="!hdrRevealAvailable && sel.active && !confirmed"'))
 
 # 63) 选区交互（S3 命中轮询）只读选区事实源 sel_hole，与渲染层彻底解耦（2026-01-02）：
 #     0.1.13 起 Clip 快路径跳过 ensure_mask → mask_rect=None → 旧 hint 门（复用
@@ -874,18 +874,49 @@ Assert-True "选区交互 S3 命中轮询只读 sel_hole（与渲染/mask 状态
    $pollFn -notmatch 'mask_rect' -and
    $pollFn -notmatch 's\.hole\b')
 
-# 64) 原生尺寸标签（2026-01-02，0.1.16）：矩形选区拖拽中的实时 W×H 不再由全并集
+# 64) 原生尺寸标签（2026-01-02，0.1.16）：选区拖拽中的实时 W×H 不再由全并集
 #     WebView2 每帧重绘（那会让 DWM 整窗重合成），而是画在亮框小窗口内的小 BGRA8
 #     composition surface（D2D/DirectWrite 胶囊，文本变化才重画）+ CopyResource→Present。
-#     椭圆/自由形仍用 DOM 标签（仅它们显示，且拖拽中保持实时，保留取整读数）。
+#     0.1.17 起三种形状共用此原生标签；DOM 标签仅在原生亮框不可用时兜底。
 $hdrChromeRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $tauri "hdr_chrome.rs")
-Assert-True "矩形选区拖拽中实时尺寸标签走原生小窗口（不经全并集 WebView）" `
+Assert-True "选区拖拽中实时尺寸标签走原生小窗口（不经全并集 WebView）" `
   ($hdrChromeRaw.Contains('pub unsafe fn render_label_bgra') -and
    $hdrRaw.Contains('const LABEL_TEX_W: u32 = 400;') -and
    $hdrRaw.Contains('if rw.label_text != text || rw.label_h <= 0.0 {') -and
    $hdrRaw.Contains('d3d_ctx.CopyResource(&bb, &rw.label_tex)') -and
    $hdrRaw.Contains('rw.label_sprite.SetIsVisible(false)?;') -and
-   (Get-Content -Raw -Encoding UTF8 $overlay).Contains('v-if="sel.active && sel.shape !== ''rect'' && !confirmed"'))
+   (Get-Content -Raw -Encoding UTF8 $overlay).Contains('v-if="!hdrRevealAvailable && sel.active && !confirmed"'))
+
+# 65) 椭圆/自由形统一进独立亮框快路径（2026-01-02，0.1.17）：
+#     0.1.14–0.1.16 的独立亮框只覆盖矩形（selection_clip_eligible 要求 hole_mode==0），
+#     椭圆/自由形仍走 CSDim+PSMain（慢但正确）且用 DOM 尺寸标签。本版在亮框小窗口内
+#     用 CompositionGeometricClip 裁剪冻结帧（椭圆/自由多边形），ShapeVisual 沿几何
+#     边界描虚线轮廓（外扩 th/2），共享同一窗口/标签；原生亮框可用时前端不再渲染 DOM
+#     尺寸标签（ready payload.reveal 驱动），回退路径才用 DOM 标签。
+$probeRaw = Get-Content -Raw -Encoding UTF8 (Join-Path $src "windows\env\useHdrProbe.ts")
+$applyFn = [regex]::Match($hdrRaw, '(?s)unsafe fn apply_reveal_visuals\(s: &mut LayerState\) -> Result<\(\)> \{.*?\n\}').Value
+Assert-True "椭圆/自由形统一进独立亮框小窗口（几何裁剪 + 虚线轮廓 + 原生标签，无 DOM 兜底）" `
+  ($hdrRaw.Contains('sel.mode <= crate::core::mask::SHAPE_FREE') -and
+   $hdrRaw.Contains('sel.mode != crate::core::mask::SHAPE_FREE || sel.poly.len() >= 3') -and
+   $hdrRaw.Contains('compositor.CreateGeometricClip()') -and
+   $hdrRaw.Contains('shape_stroke.StrokeDashArray()') -and
+   $hdrRaw.Contains('rw.frame.SetClip(&rw.shape_clip)') -and
+   $hdrRaw.Contains('rw.shape_stroke.SetGeometry(&rw.shape_ellipse)') -and
+   $hdrRaw.Contains('rw.shape_stroke.SetGeometry(&rw.shape_path)') -and
+   $hdrRaw.Contains('make_composition_path(&rw.shape_factory, &local_poly)') -and
+   $hdrRaw.Contains('offset_closed_polygon(&local_poly, sth * 0.5)') -and
+   $hdrRaw.Contains('rw.shape_visual.SetSize(Vector2::new(win_w as f32, win_h as f32))') -and
+   $hdrRaw.Contains('rw.shape_visual.SetIsVisible(false)?;') -and
+   $applyFn.Length -gt 0 -and
+   $applyFn.Contains('SHAPE_FREE') -and
+   $applyFn.Contains('SHAPE_ELLIPSE') -and
+   $applyFn.Contains('sel_mode == 0') -and
+   $hdrRaw.Contains('let reveal_on = STATE.with(|c| {') -and
+   $hdrRaw.Contains('"reveal": reveal_on') -and
+   $probeRaw.Contains('payload?.reveal === true') -and
+   $probeRaw.Contains('hdrRevealAvailable') -and
+   (Get-Content -Raw -Encoding UTF8 $overlay).Contains('!hdrRevealAvailable && sel.active && !confirmed') -and
+   -not (Get-Content -Raw -Encoding UTF8 $overlay).Contains('sel.shape !== ''rect'' && !confirmed'))
 
 ""
 "结果: $checks 条断言，$fail 条失败"

@@ -1,4 +1,4 @@
-# 已知限制（NanaShot 0.1.16，2026-12-31 更新；内部迭代 12.7.0 收口）
+# 已知限制（NanaShot 0.1.17，2027-01-02 更新；内部迭代 12.7.0 收口）
 
 > 发布前必须以本文件为准；标「待验证」的项没有实机证据，不要写成已支持。
 > **环境时效**：本机当前仅主屏在线（2880×1800 HDR）；副屏 TV（1920×1080 SDR）当前离线。文中 2026-12-15/16 的双屏/跨屏结论均为**历史实测（副屏当时在线）**，不是当前在线环境。
@@ -91,15 +91,15 @@
 
 ## 工程
 
-9. **发布/CI、安装包与未签名**：0.1.16 **已发布 GitHub Release `v0.1.16`（仓库 `Knot-chord/NanaShot`，2026-12-31）**；根 `.github/workflows/ci.yml` 覆盖 vue-tsc + vite build +
+9. **发布/CI、安装包与未签名**：0.1.17 **已发布 GitHub Release `v0.1.17`（仓库 `Knot-chord/NanaShot`，2027-01-02）**；根 `.github/workflows/ci.yml` 覆盖 vue-tsc + vite build +
    clippy + cargo test（GPU smoke 26 条不进 CI，需真 GPU/会话）；`release.yml` 在 `v*`
    标签/手动触发时构建 NSIS 安装包与便携 zip 并创建 draft Release。本地发布由
    `hdr-screenshot-standalone/scripts/release-build.ps1` 输出到 `发布产物\`：
-   - `NanaShot-Setup-0.1.16-x64.exe`（顶层）：单 exe NSIS 安装包（`bundle.active=true`、
+   - `NanaShot-Setup-0.1.17-x64.exe`（顶层）：单 exe NSIS 安装包（`bundle.active=true`、
      `externalBin` sidecar），currentUser 安装到 `%LOCALAPPDATA%\NanaShot`，含 `NanaShot.exe`、
-     `hkswallow.exe` 与 `uninstall.exe`，安装界面简体中文/英文；WebView2 Runtime 用安装器默认的按需引导安装（未设最低版本）。0.1.16 安装包已实测 silent 安装、启动与单实例（2026-12-31；0.1.0 与旧名 12.7.0 构建亦有历史实测）；旧名清理后已按 `identifier=com.nanashot.screenshot`、`publisher=NanaShot` 重建并复验（旧设置本地迁移、旧目录保留）；未做完整界面点击验收。
+     `hkswallow.exe` 与 `uninstall.exe`，安装界面简体中文/英文；WebView2 Runtime 用安装器默认的按需引导安装（未设最低版本）。0.1.17 安装包已实测 silent 安装、启动与单实例（2027-01-02；0.1.0 与旧名 12.7.0 构建亦有历史实测）；旧名清理后已按 `identifier=com.nanashot.screenshot`、`publisher=NanaShot` 重建并复验（旧设置本地迁移、旧目录保留）；未做完整界面点击验收。
    - `编译产物\`（平铺，无版本子目录，每次覆盖）：两 exe + LICENSE + 字体许可 + README/CHANGELOG/limitations + SHA256SUMS +
-     manifest + `NanaShot-0.1.16-windows-x64-portable.zip`（zip 只含两 exe + LICENSE +
+     manifest + `NanaShot-0.1.17-windows-x64-portable.zip`（zip 只含两 exe + LICENSE +
      字体许可 + SHA256SUMS，不含 docs/清单）。
 
    版本号三处一致性由 `check-version.ps1` 校验。**未接入代码签名（Authenticode）**：从 GitHub 下载
@@ -116,15 +116,21 @@
     （其余标注正常）。正常路径不受影响。
 13. **开发期 Vite watcher（`8690bfa`）**：`vite.config.ts` 已加 `server.watch.ignored`；
     dev server 用完即关/按需启动，不要长期挂机空转；与应用独立 exe 互斥。
-14. **矩形选区编辑态的独立亮框与尺寸标签（0.1.16）**：Awake 矩形选区改为“主窗口全压暗
-    静态 Present 一次 + 独立小亮框窗口（自有 WinRT DesktopWindowTarget，SurfaceBrush
-    Stretch=None 1:1 采样冻结帧，四条原生渐变虚线边）”，拖动时只移动/缩放该小窗口，
-    选区变化零 D3D 重绘、零 Present，DWM 只在落点屏重合成小窗口新旧位置。**尺寸标签
-    （`W × H px`）也在这个小窗口内原生绘制**（BGRA8 sRGB composition surface +
-    D2D1/DirectWrite 胶囊，拖拽/缩放中随选区实时更新，仅文本或所在屏缩放变化才重画；
-    不再经过全并集 WebView2，所以既不丢实时读数，也不触发整窗重合成）。
-    **悬停命中角区时两条相邻边一并加粗/提亮（原 PSMain 只提亮角区局部像素）**，观感
-    略有差异。椭圆 / 自由形 / 窗口 hover / 标注期仍走旧的 CSDim+PSMain 路径（功能正确，
-    但拖拽更重、继续用 DOM 尺寸标签，拖拽中仍实时显示）；**这是实现覆盖缺口，不是产品
-    上有意的形状区别，把独立亮框快路径统一到椭圆/自由形是后续工作**。亮框窗口/虚线边框
-    的像素级观感未用截屏验收（HDR 原生层不可截），需实机肉眼确认。
+14. **选区编辑态的独立亮框与原生尺寸标签（0.1.17）**：Awake 纯选区编辑态（矩形/椭圆/自由形）
+    统一由“主窗口全压暗静态 Present 一次 + 独立小亮框窗口（自有 WinRT DesktopWindowTarget，
+    SurfaceBrush Stretch=None 1:1 采样冻结帧）”承担：拖动/缩放只移动或缩放该小窗口，选区
+    变化零 D3D 重绘、零 Present，DWM 只在落点屏重合成小窗口新旧位置。矩形用四条原生渐变
+    虚线边；椭圆/自由形用 `CompositionGeometricClip` 裁剪冻结帧（椭圆几何 / 自由形多边形
+    路径）+ `ShapeVisual` 沿几何边界描虚线（外扩 th/2，线宽 3 → 悬停边/角命中 4；只亮边/角，
+    Inside/Outside 不亮）。**尺寸标签（`W × H px`）在同一个亮框小窗口内原生绘制**（BGRA8
+    sRGB composition surface + D2D1/DirectWrite 胶囊，三种形状共用；拖拽/缩放中随选区实时
+    更新，仅文本或所在屏缩放变化才重画）；原生亮框可用时前端不渲染 DOM 尺寸标签
+    （`hdr-layer-ready` 的 `reveal` 字段驱动），仅 WinRT/亮框创建失败的回退路径保留 DOM 标签。
+    **自由形按既有产品语义“可创建、内部拖动平移可调整、无边框缩放”（`edge_hint::supports_hint`
+    仅矩形/椭圆），不参与 S3 命中轮询；矩形/椭圆保持边/角悬停与缩放**。观感差异：椭圆/自由形
+    整条轮廓高亮（旧 PSMain 只提亮命中带局部），虚线按路径描边（非 PSMain 距离场），未做
+    逐像素对拍。本机用 FFmpeg `ddagrab`（DXGI Desktop Duplication，raw rgbaf16，需
+    `NLS_NO_SELF_EXCLUDE=1`）实拍核对了形状内亮/形状外压暗、轮廓与标签，并用
+    `scripts/verify-selection-edit.ps1 -Shape rect|ellipse|free` 做真实鼠标交互验收（亮框窗口
+    随拖动/缩放、原生标签读数、提示 zone、无 ERROR）。窗口 hover/标注期/过渡（成品图淡入、
+    放置动画等）仍走 CSDim+PSMain。

@@ -4,6 +4,50 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.17 — 椭圆/自由形统一进独立亮框快路径；DOM 尺寸标签只作回退兜底（2027-01-02）
+
+> **状态**：已发布 GitHub Release `v0.1.17`（安装包未代码签名）。包含 0.1.16 的全部改动。
+
+### 背景
+
+- 0.1.14–0.1.16 的独立亮框只覆盖矩形：`selection_clip_eligible` 要求 `s.hole_mode == 0`，椭圆/自由形仍走 CSDim+PSMain（功能正确但拖拽更重），前端 `.size-label` 继续每帧更新全并集 WebView2。用户要求把形状统一，不要保留“慢但正确”的补丁式双路径。
+- 自由形“可创建、内部拖动平移、无边框缩放”是既有产品语义（`edge_hint::supports_hint` 仅矩形/椭圆，对齐 Win11 自由形式）；本版不改该交互语义，只统一呈现路径与尺寸标签。
+
+### 改动
+
+- **`selection_clip_eligible` 去掉形状限制**：`s.sel_hole` 存在且 `sel.mode <= SHAPE_FREE`（free 需点列 ≥3）即走独立亮框窗口；Awake 纯选区编辑态的矩形/椭圆/自由形共用“主窗口压暗底静态 Present 一次 + 独立小亮框窗口”，不再按形状分派呈现路径。
+- **亮框小窗口新增椭圆/自由形载体**：
+  - `CompositionGeometricClip` 裁剪冻结帧：椭圆用 `CompositionEllipseGeometry`；自由形用 `CompositionPathGeometry`（复用 D2D 路径 → `CompositionPath` 的 `make_composition_path`）。形状外透明 → 透出主窗口压暗底。
+  - 轮廓：`ShapeVisual` + `CompositionSpriteShape` 描边（颜色 `#f2f8ee` 同源、虚线 6 on / 6 off、线宽 3 → 悬停 4）；`StrokeDashArray` 按当前线宽换算保证实际虚线段恒 6px；椭圆半径 `+th/2`、自由形 `offset_closed_polygon(+th/2)`（内贴选区边界、向外扩，与矩形边环同口径）。
+  - 只在形状/选区/hover 变化时重建几何（`RevealShapeSig`）；纯移动只改 `frame` / `shape_stroke` 的 Offset。hover 只认边/角 zone（`Inside`/`Outside` 不亮——修正过一版把 `zone != None` 当悬停的误判，否则轮廓会一直加粗变亮）。退出隐藏 `shape_visual`、清 `shape_sig`、矩形分支清裁剪。
+  - 原生标签沿用 0.1.16 的 `render_label_bgra` + BGRA8 小 swapchain，三种形状共用（窗口 = 选区 bbox + 4px 边环 ∪ 标签矩形）。
+- **前端 DOM 标签只作回退**：`hdr-layer-ready` payload 新增 `reveal`（= split && blur && reveal_window 均就绪，与 `clip` 分开）；`useHdrProbe` 新增 `hdrRevealAvailable`；OverlayWindow `.size-label` 改为 `v-if="!hdrRevealAvailable && sel.active && !confirmed"`（三形状统一由原生标签承担；WinRT/亮框创建失败的回退路径才渲染 DOM 标签）；会话复位与 `hdr-layer-unavailable` 都会重置该标志。
+- **验收脚本 `scripts/verify-selection-edit.ps1` 扩展 `-Shape rect|ellipse|free`**：
+  - 真实点击顶栏形状菜单（按 OverlayWindow `topBarStyle` / TopBar 布局与主屏 DPI 换算坐标），日志断言 `[shape] 区域选区形状偏好设置为 X`；
+  - 三种形状：画选区 → 亮框出现 → 选区内拖动 (+120,+80) 且大小不变 → Esc 消失；
+  - 矩形/椭圆额外断言：右边缘缩放 +120（左/上不变）、仅 1 次 `[gesture] begin SelectHole`、`[hint] zone=(Inside|Right)` 且 `shape=0/1` 与所选形状一致、S3 采样 > 0；
+  - 自由形按既有语义不测边框缩放、不要求 S3 命中轮询（SKIP 不计失败）；全部无 ERROR。
+- **回归守卫**：#62/#64 更新为新门控；新增 #65 锁定三形状统一（形状白名单、裁剪/轮廓、reveal payload、DOM 标签门控）。共 **75 条**。
+
+### 验证
+
+- **ddagrab 实拍**（FFmpeg 8.1.1 `ddagrab` = DXGI Desktop Duplication，raw `rgbaf16`，应用以 `NLS_NO_SELF_EXCLUDE=1` 启动；不是 GDI/WGC，原生层可抓）：
+  - 椭圆 800×500：椭圆内原始亮帧/外压暗、沿椭圆虚线轮廓、原生标签 `800 × 500 px`；右边缘 +200 → 宽 1008、标签 `1000 × 500 px`；光标在右缘 vs 移开：描边 3→4px、颜色变亮（局部绿色像素 561→808，均亮 154→165）。
+  - 自由形（约 744×569）：形状内亮/外压暗、虚线轮廓、原生标签 `744 × 569 px`；选区内拖动亮框窗口 +200,+100。
+- **debug 实机（3840×2160 HDR，双适配器）**：椭圆会话 `[hint] zone=Right`、S3 采样 444、主层全会话 Present 4 帧（无新增）；`verify-selection-edit.ps1 -Shape rect|ellipse|free` 分别全过（free 2 项 SKIP）；会话无 ERROR。
+- **`verify-all.ps1`**：vue-tsc / screen-ui / check-motion / check-known-defects **75** / clippy `-D warnings` / cargo test **296 passed / 26 ignored** / GPU smoke **26 passed** / build 全过。
+- 安装版 0.1.17：silent 安装成功（`%LOCALAPPDATA%\NanaShot\NanaShot.exe` 28,012,032 B，FileVersion 0.1.17）；启动日志确认 `进程启动 v0.1.17`；安装后在安装版上依次跑 `verify-selection-edit.ps1 -Shape rect|ellipse|free` 全过（free 2 项 SKIP；脚本开头加“收口后热键重试一次”，因安装版在收口后 1–2 秒内会忽略下一次热键）；`settings.json` mtime 保持 2027-01-01 16:46（唯一差异为应用自动把 PotPlayer 加入窗口候选列表）。
+- release 构建：`release-build.ps1` 成功（自定义协议指纹校验通过）。`NanaShot-Setup-0.1.17-x64.exe`（17,514,055 B）SHA256 `c5a7b7489338ff9d8525789aa722c6297af2a7a9b98f893521e400215a824a14`；便携主 exe（28,012,032 B）SHA256 `5751b333944d89e2ac220bc956745ddac5124027bc803d49fe7e4661422fa33c`；`NanaShot-0.1.17-windows-x64-portable.zip`（18,865,639 B）SHA256 `16c2f1eb8a84808edfd5ba960fba3929121da966095020be17a5ce19b266a7bb`。
+
+### 仍未做 / 观察到的差异
+
+- 椭圆/自由形整条轮廓高亮（旧 PSMain 只提亮命中带局部），轮廓虚线按路径描边（非 PSMain 距离场）——观感近似，未逐像素对拍；`ddagrab` 已做外观与标签实拍。
+- 自由形仍不支持边框缩放（既有产品语义，`supports_hint` 仅矩形/椭圆）；不在本次统一范围内。
+- 窗口 hover / 标注期 / 成品图淡入与放置过渡仍走 CSDim+PSMain（与独立亮框共用同一合成器/主窗口，属必要的过渡态）。
+- 原生亮框不可用（WinRT 分层/亮框创建失败）时回退旧 PSMain + DOM 标签路径（保留兜底，非快路径）。
+
+---
+
 ## 0.1.16 — 恢复拖拽中的实时尺寸标签（原生 D2D 小窗口）+ 实机交互验收脚本（2027-01-02）
 
 > **状态**：已发布 GitHub Release `v0.1.16`（安装包未代码签名）。包含 0.1.15 的全部改动。

@@ -1876,7 +1876,7 @@ dependencies = [
 
 [[package]]
 name = "nanashot"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "half",
  "log",

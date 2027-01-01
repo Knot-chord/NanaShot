@@ -28,6 +28,11 @@ export function useHdrProbe(ctx: {
   /** P3：后端是否处于 clip 呈现模式（ready 事件 payload）。true 时选区边框由原生绘制，
    * 前端 DOM 虚线框必须隐藏，否则两条框重影且相位不同。 */
   const hdrClipMode = ref(false);
+  /** 0.1.17：原生独立亮框（含原生实时尺寸标签）是否可用（ready 事件 payload.reveal）。
+   * true 时选区三种形状的尺寸标签全部由亮框小窗口原生绘制，前端不再渲染 DOM
+   * `.size-label`（否则拖拽/缩放每帧更新全并集 WebView2，DWM 整窗重合成会回来）；
+   * false（WinRT 分层/亮框创建失败的回退路径）时保留 DOM 标签。 */
+  const hdrRevealAvailable = ref(false);
   /** 本次完成态是否走 HDR 放置路径（hdr_result_place 成功）：true 时隐藏
    * result-wrap <img>（透出 hdr_layer 前景），滚轮缩放/双击复位走
    * hdr_result_move 更新放置 rect。 */
@@ -130,9 +135,10 @@ export function useHdrProbe(ctx: {
   // （绝不降级 SDR）。两事件与 snapshot-ready 的 hdrExpected 解耦：期望
   // （HDR 环境）≠ 已建成（线程可能崩溃），前端不再盲目信任。
   // 同步订阅（唯一入口 windowEvents）：不存在"注册到一半被卸载"的竞态
-  const subReady = subscribeWindowEvent<{ clip?: boolean }>("hdr-layer-ready", (payload) => {
+  const subReady = subscribeWindowEvent<{ clip?: boolean; reveal?: boolean }>("hdr-layer-ready", (payload) => {
     hdrLayerReady.value = true;
     hdrClipMode.value = payload?.clip === true;
+    hdrRevealAvailable.value = payload?.reveal === true;
     clearHdrReadyWait();
     flog(
       `[hdr-layer] ready：统一显示管线已建成（clip=${hdrClipMode.value}），前端解锁 HDR 命令链`,
@@ -140,6 +146,7 @@ export function useHdrProbe(ctx: {
   });
   const subUnavailable = subscribeWindowEvent<string>("hdr-layer-unavailable", (payload) => {
     hdrLayerReady.value = false;
+    hdrRevealAvailable.value = false;
     clearHdrReadyWait();
     flog(`[hdr-layer] ⚠ unavailable（${payload}）：不降级 SDR，提示重试`);
     notifyHdrLayerFailed(payload);
@@ -186,6 +193,7 @@ export function useHdrProbe(ctx: {
     hdrExpected,
     hdrLayerReady,
     hdrClipMode,
+    hdrRevealAvailable,
     hdrPlaceActive,
     hdrDoneGeom,
     evaluateHdr,
