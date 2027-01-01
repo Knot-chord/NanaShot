@@ -4,6 +4,38 @@
 > 历史条目中的 `docs/07 §…` 等旧章节引用已归档到 `docs/5-历史/旧版/`（正文已改写为归档路径）；现行文档入口见 [`docs/README.md`](docs/README.md)。
 > **时效说明**：文中 2026-12-15/16 的双屏/跨屏实测均在副屏（TV 1920×1080 SDR）在线时完成；该副屏当前离线，本机当前仅主屏在线。这些双屏结论保留为历史实测。
 
+## 0.1.15 — 修复选区无法二次调整：Clip 快路径停掉了 S3 命中轮询（2026-01-02）
+
+> **状态**：已发布 GitHub Release `v0.1.15`（安装包未代码签名）。包含 0.1.14 的全部改动。
+
+### 根因：0.1.13 的 Clip 快路径跳过 `ensure_mask`，恰好关掉了前端 `hitSel` 依赖的 S3 命中轮询
+
+- 现场日志（2027-01-01 23:49 会话）：overlay 正常显示，第一次画选区 `[gesture] begin SelectHole origin=(-1936,389)`（100 次采样/65 次洞变化）正常；随后尝试在选区内调整时没有移动/缩放（前端 `Dim` 不写 gesture 日志），最终只能另起一个 `SelectHole origin=(-866,390)`。会话末尾 `S3 悬停提示统计：采样 0 次…` 是关键证据。
+- 代码链：Awake 矩形选区命中 `selection_clip_eligible` 后 `render_frame` 走 Clip 分支，`ensure_mask()` 不再执行 → `s.mask_rect` 保持 None → `selection_border_active()`（要求 `mask_rect.is_some()`）为 false → 主循环的 S3 `hint_on` / `poll_selection_hint` 判定全部关闭。而前端 `useSelection.ts::hitSel()` 对矩形/椭圆**只读**后端 `selection-zone` 事件（`hintZone`）→ 恒为 0 → `hitSel()` 恒返回 null → 在选区内部/边缘按下被当成“框外重画”，于是“无法二次调整”；同时悬停高亮与缩放光标也一并失效。0.1.13/0.1.14 都存在此回归（0.1.12 及之前 Awake 走 CSDim 路径，`ensure_mask` 正常）。
+- 复盘：0.1.13/0.1.14 的“移动/缩放测试”当时实际触发的是新的 `[gesture] begin SelectHole`（被误判为通过），没有核对“选区真的移动/缩放了”；本次改为检查独立亮框窗口的 screen rect 与 hint zone。
+- 说明：2027-01-01 23:58–23:59 排查时出现过的“黑屏”，是自动热键打开 overlay 后测试拖动干扰所致（已结束进程并重启），不是 0.1.14 的渲染缺陷。
+
+### 根治（`hdr_layer.rs`）：把选区交互从渲染层状态中彻底解耦
+
+- 结构问题：命中测试（交互层）通过 `selection_border_active()` 依赖 `mask_rect`——那是渲染层 `ensure_mask()` 的产物；Clip 快路径为省 CPU 跳过遮罩烘焙，交互层就跟着静默失效。这是把“交互状态”挂在“渲染副作用”上的根本错误，只补一个条件不足以防止下次别的快路径再踩。
+- 修复：`selection_hint_active(s)` **只读选区事实源 `sel_hole`**（Awake + `sel_hole` 存在 + `supports_hint(sel.mode)` + 无成品图边框）；`poll_selection_hint` 也改为直接由 `sel_hole` 构造 `MaskSpec` 做命中（不读 `s.hole` 有效洞、不读 `mask_rect`、不依赖渲染快慢路径）。
+- 主循环 `hint_on` 与循环内 poll 判定改用 `selection_hint_active(s)`；`selection_border_active` 仅保留给需要 mask 纹理的绘制路径（make_bg_cb 等）。
+- 性能路径不变：Clip 模式仍不跑 `ensure_mask`/CSDim/Present；命中轮询每 8ms 只做 CPU 几何判定、仅 zone 变化时发事件。
+- 回归守卫第 63 条（共 **73 条**）提取 `selection_hint_active` / `poll_selection_hint` 函数体，断言它们不出现 `mask_rect` 与 `s.hole`、且直接读 `sel_hole`——防止以后再把交互挂回渲染状态。
+
+### 验证
+
+- debug 实机（Intel Arc 140T，真实鼠标）：画选区 (-2200,600)→(-1500,1100) → 亮框窗口 `(-2204,596) 708x508`；再在选区内部拖动 (-1850,850)→(-1650,950)：亮框窗口移动为 `(-2004,696) 708x508`（+200,+100），日志 `[hint] zone=Inside cursor=SizeAll`，**未**产生新的 `SelectHole`，`S3 采样 259 次 / zone 变化 2 / zone 事件 3`，全程 `Present=0`（本次会话共 4 帧：进入亮框 1 帧 + 退出）、`bgSharp=否`、`dimCS=0px`、无重绘。
+- 拖右边缘 (-1500,850)→(-1300,850)：亮框 `(-2204,596) 708x508 → 908x508`（宽度 +200，x 不变），`[hint] zone=Right cursor=SizeWE`，`S3 采样 252 次`，`Present` 同样不增。
+- `verify-all.ps1`（0.1.15）：全过——vue-tsc / screen-ui / check-motion / check-known-defects **73** / clippy `-D warnings` / cargo test **296 passed / 26 ignored** / GPU smoke **26 passed** / build。
+- release 构建：`release-build.ps1` 成功（NSIS 安装包 + 便携 zip，`custom-protocol` 指纹校验通过）。
+  - `NanaShot-Setup-0.1.15-x64.exe`（17,501,495 B）SHA256 `b78c69a854501f5b741f80374f5f1e92e6403760e66ab87495c23ef8bb094d0c`
+  - 便携主 exe（27,904,000 B）SHA256 `1e44f06e635eb95a93fb9720179cdf883602f293962dad154f5405b2bf773011`
+  - `NanaShot-0.1.15-windows-x64-portable.zip`（SHA256 见 GitHub Release 资产与 `发布产物/编译产物`）
+- release 安装版：silent 安装 0.1.15 成功，`%LOCALAPPDATA%\NanaShot\NanaShot.exe` 版本 0.1.15；启动日志确认 `进程启动 v0.1.15`；安装器未改动用户设置（`settings.json` mtime 保持 2027-01-01 16:46）。
+
+---
+
 ## 0.1.14 — 根治拖拽卡顿的真正来源：DWM 整窗跨适配器重合成（2026-12-31）
 
 > **状态**：已发布 GitHub Release `v0.1.14`（安装包未代码签名）。包含 0.1.13 的全部改动。本版替代 0.1.13 的呈现实现（0.1.13 只消除了应用侧重绘/Present，未消除 DWM 重合成）。

@@ -851,6 +851,26 @@ Assert-True "Awake 矩形选区独立亮框窗口 + 拖拽期不重绘全并集 
    $hdrRaw.Contains('退出 Clip 模式后必须立刻重绘一次精确的 CSDim+PSMain 路径') -and
    (Get-Content -Raw -Encoding UTF8 $overlay).Contains('v-if="sel.active && dragState === ''none'' && !confirmed"'))
 
+# 63) 选区交互（S3 命中轮询）只读选区事实源 sel_hole，与渲染层彻底解耦（2026-01-02）：
+#     0.1.13 起 Clip 快路径跳过 ensure_mask → mask_rect=None → 旧 hint 门（复用
+#     selection_border_active）为 false → 前端 hitSel 读 hintZone 恒 0 → 选区内按下被当重画
+#     （无法移动/缩放）。结构修复：selection_hint_active / poll_selection_hint 只读 sel_hole；
+#     不读 mask_rect（渲染遮罩产物）、不读 s.hole（有效洞/hover 派生）、不依赖渲染快慢路径。
+$hintFn = [regex]::Match($hdrRaw, '(?s)fn selection_hint_active\(s: &LayerState\) -> bool \{.*?\n\}').Value
+$pollFn = [regex]::Match($hdrRaw, '(?s)fn poll_selection_hint\(s: &mut LayerState, union: Rect\) -> \(bool, Option<u8>\) \{.*?\n\}').Value
+Assert-True "选区交互 S3 命中轮询只读 sel_hole（与渲染/mask 状态解耦）" `
+  ($hintFn.Length -gt 0 -and $pollFn.Length -gt 0 -and
+   $hdrRaw.Contains('.map(selection_hint_active)') -and
+   $hdrRaw.Contains('if selection_hint_active(s) {') -and
+   $hintFn.Contains('let Some(sel) = s.sel_hole.as_ref()') -and
+   $hintFn.Contains('edge_hint::supports_hint(sel.mode)') -and
+   $hintFn -notmatch 'mask_rect' -and
+   $hintFn -notmatch 's\.hole\b' -and
+   $pollFn.Contains('let Some(sel) = s.sel_hole.as_ref()') -and
+   $pollFn.Contains('MaskSpec::new(sel.mode, sel.hole, sel.poly.clone())') -and
+   $pollFn -notmatch 'mask_rect' -and
+   $pollFn -notmatch 's\.hole\b')
+
 ""
 "结果: $checks 条断言，$fail 条失败"
 if ($fail -gt 0) { exit 1 }

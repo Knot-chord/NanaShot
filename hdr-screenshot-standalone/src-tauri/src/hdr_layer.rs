@@ -2534,6 +2534,30 @@ fn selection_border_active(s: &LayerState) -> bool {
         && s.mask_rect.is_some()
 }
 
+/// 选区交互（S3 命中带轮询）的活跃条件——**纯交互层判定，只读选区事实源
+/// `sel_hole`**（形状 + 并集局部矩形/点列）。
+///
+/// 设计约束（2026-01-02 回归的根因）：命中测试是交互，不是渲染。不得读
+/// `mask_rect`（渲染层 `ensure_mask` 的产物；Clip 快路径为省 CPU 会跳过它），
+/// 也不得读 `s.hole`（有效洞可能是 hover 的窗口洞，且由渲染状态机派生）。渲染层
+/// 可以跳过遮罩烘焙，交互层不能因此静默消失。前端 `hitSel()` 对矩形/椭圆只读
+/// 后端下发的 `selection-zone`，所以这里为 false 会让选区内所有按下退化成“重画新
+/// 选区、无法移动/缩放”。
+fn selection_hint_active(s: &LayerState) -> bool {
+    let result_border_on = s
+        .result
+        .as_ref()
+        .map(|p| p.shape != 2 || s.result_sd.is_some())
+        .unwrap_or(false);
+    let Some(sel) = s.sel_hole.as_ref() else {
+        return false;
+    };
+    s.overlay_visible
+        && matches!(s.stage, Stage::Awake)
+        && !result_border_on
+        && edge_hint::supports_hint(sel.mode)
+}
+
 /// 左键物理按下态（拖拽中冻结悬停提示/光标覆盖；与 trackpad 同源判定）。
 fn left_button_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
@@ -2550,12 +2574,13 @@ fn poll_selection_hint(s: &mut LayerState, union: Rect) -> (bool, Option<u8>) {
     if left_button_down() {
         return (false, None);
     }
-    let Some(hole) = s.hole else {
+    // 命中只认选区事实源 sel_hole（与渲染快路径是否生成 mask 纹理、hover 有效洞无关）。
+    let Some(sel) = s.sel_hole.as_ref() else {
         return (false, None);
     };
     let px = (cx - union.x) as f32;
     let py = (cy - union.y) as f32;
-    let spec = crate::core::mask::MaskSpec::new(s.hole_mode, hole, s.hole_poly.clone());
+    let spec = crate::core::mask::MaskSpec::new(sel.mode, sel.hole, sel.poly.clone());
     let zone = edge_hint::hit_zone(&spec, px, py, edge_hint::HIT_BAND_PX);
     let next = HintState::from_zone(zone);
     let prev = s.hint;
@@ -2577,11 +2602,11 @@ fn poll_selection_hint(s: &mut LayerState, union: Rect) -> (bool, Option<u8>) {
             next.cursor,
             cx,
             cy,
-            hole.x,
-            hole.y,
-            hole.width,
-            hole.height,
-            s.hole_mode
+            sel.hole.x,
+            sel.hole.y,
+            sel.hole.width,
+            sel.hole.height,
+            sel.mode
         );
     }
     if redraw {
@@ -3078,11 +3103,7 @@ unsafe fn run_layer(
         let hint_on = STATE.with(|c| {
             c.borrow()
                 .as_ref()
-                .map(|s| {
-                    s.overlay_visible
-                        && selection_border_active(s)
-                        && edge_hint::supports_hint(s.hole_mode)
-                })
+                .map(selection_hint_active)
                 .unwrap_or(false)
         });
         // D41：窗口模式 hover 监听——复用同一 8ms 轮询节拍（仅 Awake + window +
@@ -3289,10 +3310,7 @@ unsafe fn run_layer(
                 Some(s) => {
                     // 命令处理后状态可能已变（确认/清选区/隐藏/free）：用**当前**状态
                     // 判定是否仍轮询，避免拿循环顶部旧 hint_on 再发一个过期 zone。
-                    if s.overlay_visible
-                        && selection_border_active(s)
-                        && edge_hint::supports_hint(s.hole_mode)
-                    {
+                    if selection_hint_active(s) {
                         poll_selection_hint(s, union)
                     } else {
                         (false, clear_selection_hint(s))
